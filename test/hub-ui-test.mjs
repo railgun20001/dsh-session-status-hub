@@ -15,7 +15,17 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { deriveHubRows, deriveRecentRows, failureKindOf, projectionOf, STATE_LABELS } from '../src/hub-model.js'
+import {
+  DEFAULT_RECENT_ROWS,
+  deriveHubRows,
+  deriveRecentRows,
+  failureKindOf,
+  MAX_RECENT_ROWS,
+  MIN_RECENT_ROWS,
+  normalizeRecentRows,
+  projectionOf,
+  STATE_LABELS,
+} from '../src/hub-model.js'
 import { wheelScrollDelta } from '../src/hub-scroll.js'
 import { HUB_STRINGS } from '../src/hub-strings.js'
 
@@ -136,14 +146,21 @@ function wheelReact({ rail, scroller }) {
  */
 function loadFactory() {
   // 组件里的可见文案来自 HUB_STRINGS（单一来源），滚轮折算来自 hub-scroll（纯逻辑），
-  // 所以把它们作为自由变量注入——与 bundle 内联时的同一作用域等价。
+  // 条数归一化来自 hub-model（纯逻辑），所以把它们作为自由变量注入——与 bundle 内联时的
+  // 同一作用域等价。
   // eslint-disable-next-line no-new-func
-  return new Function('deriveHubRows', 'deriveRecentRows', 'wheelScrollDelta', 'STATE_LABELS', 'HUB_STRINGS', `${SOURCE}\nreturn createSessionHubRail`)(
+  return new Function(
+    'deriveHubRows', 'deriveRecentRows', 'wheelScrollDelta', 'STATE_LABELS', 'HUB_STRINGS',
+    'DEFAULT_RECENT_ROWS', 'normalizeRecentRows',
+    `${SOURCE}\nreturn createSessionHubRail`,
+  )(
     deriveHubRows,
     deriveRecentRows,
     wheelScrollDelta,
     STATE_LABELS,
     HUB_STRINGS,
+    DEFAULT_RECENT_ROWS,
+    normalizeRecentRows,
   )
 }
 
@@ -165,8 +182,12 @@ function loadHintFactory() {
  * @returns {Function} createHubSettingsPanel。
  */
 function loadSettingsFactory() {
+  // 条数下拉读的是模型层的默认值与归一化（与 bundle 内联时的同一作用域等价）。
   // eslint-disable-next-line no-new-func
-  return new Function('HUB_STRINGS', `${SOURCE}\nreturn createHubSettingsPanel`)(HUB_STRINGS)
+  return new Function(
+    'HUB_STRINGS', 'DEFAULT_RECENT_ROWS', 'normalizeRecentRows',
+    `${SOURCE}\nreturn createHubSettingsPanel`,
+  )(HUB_STRINGS, DEFAULT_RECENT_ROWS, normalizeRecentRows)
 }
 
 /**
@@ -184,8 +205,18 @@ function loadSlotsFactory(ReactStub) {
   // eslint-disable-next-line no-new-func
   return new Function(
     'require', 'deriveHubRows', 'deriveRecentRows', 'wheelScrollDelta', 'STATE_LABELS', 'HUB_STRINGS',
+    'DEFAULT_RECENT_ROWS', 'normalizeRecentRows',
     `${SOURCE}\n${slotsSource}\nreturn { registerHubSlots, createSessionHubRail }`,
-  )(() => ReactStub, deriveHubRows, deriveRecentRows, wheelScrollDelta, STATE_LABELS, HUB_STRINGS)
+  )(
+    () => ReactStub,
+    deriveHubRows,
+    deriveRecentRows,
+    wheelScrollDelta,
+    STATE_LABELS,
+    HUB_STRINGS,
+    DEFAULT_RECENT_ROWS,
+    normalizeRecentRows,
+  )
 }
 
 /**
@@ -567,7 +598,7 @@ test('chrome 变体带 fixed 顶栏类与菜单偏移 CSS', () => {
   assert.match(style.children[0], /--dsh-windows-menu-start/)
 })
 
-test('「状态会话」组之后追加「最近会话」组：最多 5 个、不与状态组重复', () => {
+test('「状态会话」组之后追加「最近会话」组：最多 10 个、不与状态组重复', () => {
   const Rail = loadFactory()(reactStub(), {
     openSession: () => {},
     ackError: () => {},
@@ -593,26 +624,26 @@ test('「状态会话」组之后追加「最近会话」组：最多 5 个、�
     '最近会话组必须排在状态会话组之后',
   )
 
-  // 与状态组同款：默认 3 条，其余收在 +N 里（模型层最多给 5 条）。
+  // 与状态组同款：默认 3 条，其余收在 +N 里（模型层默认最多给 10 条，这里正好 8 个空闲会话）。
   const recent = chipsOf(tree, 'dsh-hub__chip--recent')
   assert.equal(recent.length, 3, '最近会话默认只显示 3 条')
   // 状态组里的 r1 不会在最近会话里重复出现；剩下按更新时间倒序。
   assert.deepEqual(titlesOf(recent), ['会话 r2', '会话 r3', '会话 r4'])
   assert.deepEqual(titlesOf(chipsOf(tree, 'dsh-hub__chip--answer')), ['会话 r1等待回答'])
   const moreRecent = findNode(tree, (node) => node.props?.className === 'dsh-hub__more'
-    && node.props?.title === '还有 2 个最近会话')
-  assert.ok(moreRecent !== undefined, '还有 2 条时应当渲染 +2')
-  assert.deepEqual(moreRecent.children, ['+2'])
+    && node.props?.title === '还有 5 个最近会话')
+  assert.ok(moreRecent !== undefined, '还有 5 条时应当渲染 +5')
+  assert.deepEqual(moreRecent.children, ['+5'])
 
-  // 最近会话组带自己的无障碍标签，读屏能把两组分开（组里共 5 条，展开后可全部看到）。
+  // 最近会话组带自己的无障碍标签，读屏能把两组分开（组里共 8 条，展开后可全部看到）。
   const recentGroup = findNode(tree, (node) => typeof node.props?.className === 'string'
     && node.props.className.includes('dsh-hub__group--recent'))
   assert.ok(recentGroup !== undefined, '应当渲染最近会话组容器')
   assert.equal(recentGroup.props.role, 'group')
-  assert.equal(recentGroup.props['aria-label'], '最近会话：5 个')
+  assert.equal(recentGroup.props['aria-label'], '最近会话：8 个')
 })
 
-test('最近会话点 +N 展开到 5 条，再点「收起」回到 3 条', () => {
+test('最近会话点 +N 展开到全部 8 条，再点「收起」回到 3 条', () => {
   const harness = statefulReact()
   const Rail = loadFactory()(harness.React, {
     openSession: () => {},
@@ -630,11 +661,11 @@ test('最近会话点 +N 展开到 5 条，再点「收起」回到 3 条', () =
   assert.equal(chipsOf(tree, 'dsh-hub__chip--recent').length, 3, '默认 3 条')
 
   const more = findNode(tree, (node) => node.props?.className === 'dsh-hub__more')
-  assert.deepEqual(more.children, ['+2'], '模型层最多给 5 条，因此 +2')
+  assert.deepEqual(more.children, ['+5'], '默认上限 10 条，8 个空闲会话因此 +5')
   more.props.onClick()
   const expandedTree = harness.current()
   assert.deepEqual(titlesOf(chipsOf(expandedTree, 'dsh-hub__chip--recent')), [
-    '会话 r1', '会话 r2', '会话 r3', '会话 r4', '会话 r5',
+    '会话 r1', '会话 r2', '会话 r3', '会话 r4', '会话 r5', '会话 r6', '会话 r7', '会话 r8',
   ])
   const collapse = findNode(expandedTree, (node) => node.props?.className === 'dsh-hub__more')
   assert.deepEqual(collapse.children, ['收起'])
@@ -975,6 +1006,151 @@ test('详情页设置区块：默认勾选，取消勾选写入 showRecentSessio
   assert.equal(readonlyBox.props.disabled, true)
 })
 
+/**
+ * 找到设置区块里的条数下拉。
+ * @param {object} tree 组件树。
+ * @returns {object|undefined} select 节点。
+ */
+function limitSelectOf(tree) {
+  return findNode(tree, (node) => node.props?.['data-dsh-hub-setting'] === 'recent-sessions-limit')
+}
+
+test('文案表 zh / en 键齐平：漏翻译一条，界面上就会直接露出 key 名', () => {
+  const zh = Object.keys(HUB_STRINGS.zh).sort()
+  const en = Object.keys(HUB_STRINGS.en).sort()
+  assert.deepEqual(en, zh, '中英两份文案的键必须一致')
+  for (const [lang, dict] of Object.entries(HUB_STRINGS)) {
+    for (const [key, value] of Object.entries(dict)) {
+      assert.equal(typeof value, 'string', `${lang}.${key} 必须是字符串`)
+      assert.ok(value.trim() !== '', `${lang}.${key} 不能是空串`)
+    }
+  }
+})
+
+test('详情页设置区块：条数下拉默认 10、可改，整组关掉时置灰', () => {
+  const calls = []
+  const Settings = loadSettingsFactory()(reactStub(), {
+    settings: storeOf({ showRecentSessions: true, recentSessionsLimit: 10 }),
+    setShowRecentSessions: () => {},
+    setRecentSessionsLimit: (value) => calls.push(value),
+  })
+  const tree = Settings({})
+  const select = limitSelectOf(tree)
+  assert.ok(select !== undefined, '应当渲染「条数」下拉')
+  assert.equal(select.type, 'select')
+  assert.equal(select.props.value, '10')
+  assert.equal(select.props.disabled, false)
+  // 档位来自预设；文案走 HUB_STRINGS（单一来源）。
+  assert.deepEqual(select.children.map((option) => option.props.value), ['3', '5', '10', '15', '20'])
+  // 每个档位都必须落在模型层允许的范围内，否则下拉能选出「模型层会夹掉的值」。
+  for (const option of select.children) {
+    const value = Number(option.props.value)
+    assert.ok(value >= MIN_RECENT_ROWS && value <= MAX_RECENT_ROWS, `档位 ${value} 越界`)
+  }
+  assert.deepEqual(
+    select.children.map((option) => collectText(option).join('')),
+    ['3 条', '5 条', '10 条', '15 条', '20 条'],
+  )
+  // 换一档写入的是数字（不是 select 的字符串 value）。
+  select.props.onChange({ target: { value: '15' } })
+  assert.deepEqual(calls, [15])
+  // 区块文案里有这一项的说明，两个数（默认上限、铺开条数）来自代码而不是写死的文案。
+  const treeText = collectText(tree).join('|')
+  assert.match(treeText, /最多留几条/)
+  assert.match(treeText, /默认 10 条/, '说明里的默认值应当来自模型层')
+  assert.match(treeText, /前 3 条/, '说明里的铺开条数应当来自 RECENT_VISIBLE_ROWS')
+
+  // 当前值是预设外的数字时补进选项：否则下拉会显示成空白，看起来像「这一项坏了」。
+  const Odd = loadSettingsFactory()(reactStub(), {
+    settings: storeOf({ showRecentSessions: true, recentSessionsLimit: 7 }),
+    setRecentSessionsLimit: () => {},
+  })
+  const oddSelect = limitSelectOf(Odd({}))
+  assert.equal(oddSelect.props.value, '7')
+  assert.deepEqual(oddSelect.children.map((option) => option.props.value), ['3', '5', '7', '10', '15', '20'])
+
+  // 整组关掉时置灰（值仍然保留，重新勾上立刻恢复）；没有写入动作时同样置灰。
+  const Hidden = loadSettingsFactory()(reactStub(), {
+    settings: storeOf({ showRecentSessions: false, recentSessionsLimit: 10 }),
+    setShowRecentSessions: () => {},
+    setRecentSessionsLimit: () => {},
+  })
+  assert.equal(limitSelectOf(Hidden({})).props.disabled, true)
+  // 置灰时说明文字换成「为什么点不动」——禁用控件不可聚焦，读屏用户只能靠这句。
+  assert.match(collectText(Hidden({})).join('|'), /先勾上上面那一项/)
+  assert.doesNotMatch(collectText(Hidden({})).join('|'), /默认 10 条/)
+  const ReadOnlyPanel = loadSettingsFactory()(reactStub(), {
+    settings: storeOf({ showRecentSessions: true, recentSessionsLimit: 10 }),
+  })
+  assert.equal(limitSelectOf(ReadOnlyPanel({})).props.disabled, true)
+
+  // 越界值显示时也一律夹到范围内（下拉里不会出现不存在的档位）。
+  const Clamped = loadSettingsFactory()(reactStub(), {
+    settings: storeOf({ showRecentSessions: true, recentSessionsLimit: 999 }),
+    setRecentSessionsLimit: () => {},
+  })
+  assert.equal(limitSelectOf(Clamped({})).props.value, '20')
+  // 老配置里没有这个键时按默认 10 显示（而不是空白）。
+  const Legacy = loadSettingsFactory()(reactStub(), {
+    settings: storeOf({ showRecentSessions: true }),
+    setRecentSessionsLimit: () => {},
+  })
+  assert.equal(limitSelectOf(Legacy({})).props.value, '10')
+})
+
+test('最近会话条数按设置取：默认 10 条，可设置更少或更多', () => {
+  const list = {
+    byId: Object.fromEntries(Array.from({ length: 12 }, (_, index) => {
+      const id = `idle-${index}`
+      return [id, row(id, { updatedAt: 1000 - index })]
+    })),
+    projectionsBySession: {},
+  }
+  /**
+   * 取「最近会话」组的 aria-label（形如 `最近会话：10 个`，条数就是这一组的行数）。
+   * @param {object} tree 组件树。
+   * @returns {object|undefined} 组节点。
+   */
+  const recentGroupOf = (tree) => findNode(tree, (node) => typeof node.props?.['aria-label'] === 'string'
+    && /^最近会话：\d+ 个$/.test(node.props['aria-label']))
+  /**
+   * 用给定显示设置渲染一次状态栏。
+   * @param {object|undefined} settings 显示设置（undefined 表示不注入设置仓库）。
+   * @returns {{ tree: object, group: object|undefined }} 组件树与「最近会话」组。
+   */
+  const render = (settings) => {
+    const deps = { openSession: () => {}, ackError: () => {}, acks: storeOf({}) }
+    if (settings !== undefined) deps.settings = storeOf(settings)
+    const Rail = loadFactory()(reactStub(), deps)
+    const tree = Rail({
+      useSessions: (selector) => selector(list),
+      useSessionStatus: (selector) => selector(new Map()),
+    })
+    return { tree, group: recentGroupOf(tree) }
+  }
+
+  // 没有设置仓库时按模型层默认值（10 条）：12 个空闲会话只出现 10 个。
+  assert.equal(render(undefined).group.props['aria-label'], '最近会话：10 个')
+  assert.equal(render({}).group.props['aria-label'], '最近会话：10 个', '老配置缺这个键时回落默认值')
+  // 调大之后 12 个都放得下；调小之后只留指定的条数。
+  assert.equal(render({ recentSessionsLimit: 15 }).group.props['aria-label'], '最近会话：12 个')
+  assert.equal(render({ recentSessionsLimit: 5 }).group.props['aria-label'], '最近会话：5 个')
+  // 越界 / 坏值一律由模型层归一化：999 → 20（仍放得下 12 个），0 → 1，字符串 → 默认 10。
+  assert.equal(render({ recentSessionsLimit: 999 }).group.props['aria-label'], '最近会话：12 个')
+  assert.equal(render({ recentSessionsLimit: 0 }).group.props['aria-label'], '最近会话：1 个')
+  assert.equal(render({ recentSessionsLimit: 'abc' }).group.props['aria-label'], '最近会话：10 个')
+
+  // 条数上限与「铺开 3 条」是两件事：5 条里仍然只铺开前 3 条，其余收在 +2 里。
+  const five = render({ recentSessionsLimit: 5 })
+  assert.deepEqual(titlesOf(chipsOf(five.tree, 'dsh-hub__chip--recent')), ['会话 idle-0', '会话 idle-1', '会话 idle-2'])
+  const more = findAll(five.tree, (node) => node.props?.className === 'dsh-hub__more')
+    .find((node) => collectText(node).join('').startsWith('+'))
+  assert.equal(collectText(more).join(''), '+2')
+  // 条数不能超过模型层的硬上限（配置被手改成 999 也不会渲染上百个 chip）。
+  assert.equal(MAX_RECENT_ROWS, 20)
+  assert.equal(DEFAULT_RECENT_ROWS, 10)
+})
+
 // ---- 后台任务青点：渲染 + 接线（0.5.x 的漏接就发生在这两处之间）----
 
 test('后台任务：渲染成青色实心点 chip，带 ×N 与命令标签提示', () => {
@@ -1082,6 +1258,7 @@ test('接线：registerHubSlots 交给状态栏的依赖覆盖组件读取的全
   const ctx = { inject: (_deps, callback) => callback(scoped), logger: { info: () => {} } }
 
   const opened = []
+  const limits = []
   registerHubSlots({
     ctx,
     pluginId: 'dsh-session-status-hub',
@@ -1096,8 +1273,9 @@ test('接线：registerHubSlots 交给状态栏的依赖覆盖组件读取的全
       history: storeOf({ entries: [], index: -1, canBack: false, canForward: false }),
       goBack: () => false,
       goForward: () => false,
-      settings: storeOf({ showRecentSessions: true }),
+      settings: storeOf({ showRecentSessions: true, recentSessionsLimit: 15 }),
       setShowRecentSessions: () => {},
+      setRecentSessionsLimit: (value) => limits.push(value),
     },
   })
 
@@ -1121,4 +1299,13 @@ test('接线：registerHubSlots 交给状态栏的依赖覆盖组件读取的全
   assert.match(text, /×2/, '任务数应当来自真实的 jobs 快照')
   // 回归保护：`localUnread → unread` 的改名不能丢，否则「待查看」会静默消失。
   assert.match(text, /待查看/, 'unread 的改名映射必须保留')
+
+  // 同一类缝隙的另一处：详情页设置区块的条数下拉也要拿到快照与写入动作——
+  // 少了 setRecentSessionsLimit 就是「能看不能改」的假下拉，而且不会报错。
+  const SettingsPanel = registered.get('plugins.bundle.config')
+  assert.ok(typeof SettingsPanel === 'function', '设置区块应当注册到 plugins.bundle.config')
+  const settingsSelect = findNode(SettingsPanel({}), (node) => node.props?.['data-dsh-hub-setting'] === 'recent-sessions-limit')
+  assert.equal(settingsSelect.props.value, '15', '条数要来自真实的设置快照')
+  settingsSelect.props.onChange({ target: { value: '20' } })
+  assert.deepEqual(limits, [20], 'setRecentSessionsLimit 必须从插槽注册处传到设置区块')
 })

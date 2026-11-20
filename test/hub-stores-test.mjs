@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { createJsonStore } from '../src/hub-json-store.js'
 import { createHubStores, createSnapshotStore, migrateLegacyKeys } from '../src/hub-stores.js'
 import { normalizeConfig } from '../src/notify-core.js'
-import { normalizeSeqMap } from '../src/hub-model.js'
+import { normalizeSeqMap, DEFAULT_RECENT_ROWS, MAX_RECENT_ROWS, normalizeRecentRows } from '../src/hub-model.js'
 
 /**
  * 内存存储后端（与 localStorage 的 getItem/setItem 同签名）。
@@ -217,4 +217,27 @@ test('显示设置 showRecentSessions：默认显示，只接受布尔值', () =
   // 非布尔值不被接受（回落默认值），与其它布尔配置项同一套归一化。
   stores.patchConfig({ showRecentSessions: 'no' })
   assert.equal(stores.config.showRecentSessions, true)
+})
+
+test('显示设置 recentSessionsLimit：默认 10 条、与模型层默认值一致，只接受非负数字', () => {
+  const { stores } = harness()
+  // 两处字面量（notify-core 的 DEFAULT_CONFIG 与 hub-model 的 DEFAULT_RECENT_ROWS）
+  // 必须一致，否则「设置区块显示 10」与「状态栏实际取默认值」就会各说各话。
+  assert.equal(stores.config.recentSessionsLimit, 10)
+  assert.equal(stores.config.recentSessionsLimit, DEFAULT_RECENT_ROWS)
+
+  stores.patchConfig({ recentSessionsLimit: 15 })
+  assert.equal(stores.config.recentSessionsLimit, 15)
+
+  // 小数取整；越界值在配置层原样保留（读取方用 normalizeRecentRows 夹），
+  // 坏类型（字符串 / 负数）不被接受，回落默认值——与其它配置项同一套归一化。
+  stores.patchConfig({ recentSessionsLimit: 7.9 })
+  assert.equal(stores.config.recentSessionsLimit, 7)
+  stores.patchConfig({ recentSessionsLimit: 999 })
+  assert.equal(stores.config.recentSessionsLimit, 999)
+  assert.equal(normalizeRecentRows(stores.config.recentSessionsLimit), MAX_RECENT_ROWS)
+  stores.patchConfig({ recentSessionsLimit: '15' })
+  assert.equal(stores.config.recentSessionsLimit, DEFAULT_RECENT_ROWS, '字符串不被接受，回落默认值')
+  stores.patchConfig({ recentSessionsLimit: -1 })
+  assert.equal(stores.config.recentSessionsLimit, DEFAULT_RECENT_ROWS, '负数不被接受')
 })

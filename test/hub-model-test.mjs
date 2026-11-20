@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import {
   aggregateTaskbarState,
   currentSessionIdOf,
+  DEFAULT_RECENT_ROWS,
   deriveHubRows,
   deriveRecentRows,
   failureKindOf,
@@ -18,8 +19,10 @@ import {
   isArchivedSession,
   isUnackedFailure,
   MAX_RECENT_ROWS,
+  MIN_RECENT_ROWS,
   normalizeAckErrors,
   normalizeLocalUnread,
+  normalizeRecentRows,
   projectionOf,
   runningJobEntryOf,
   STATE_ORDER,
@@ -281,30 +284,51 @@ test('localUnread 记账的三种形状都按 id 命中，坏数据被丢弃', (
   assert.deepEqual(normalizeLocalUnread([1, 2]), {})
 })
 
-test('最近会话：按更新时间倒序、排除状态组里已有的会话、默认最多 5 个', () => {
+test('最近会话：按更新时间倒序、排除状态组里已有的会话、默认最多 10 个', () => {
   // 8 个会话：s1 在状态组里（运行中），s2..s8 空闲，更新时间递减。
+  // s9..s13 再加 5 个，凑够 12 个空闲会话，才能看出「默认 10 条」的截断。
+  const idleIds = ['s2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12', 's13']
   const list = listOf([
-    row('s1', { running: true, updatedAt: 900 }),
-    row('s2', { updatedAt: 800 }),
-    row('s3', { updatedAt: 700 }),
-    row('s4', { updatedAt: 600 }),
-    row('s5', { updatedAt: 500 }),
-    row('s6', { updatedAt: 400 }),
-    row('s7', { updatedAt: 300 }),
-    row('s8', { updatedAt: 200 }),
+    row('s1', { running: true, updatedAt: 2000 }),
+    ...idleIds.map((id, index) => row(id, { updatedAt: 1000 - index * 10 })),
   ])
   const statusRows = deriveHubRows({ list, statuses: new Map() })
   assert.deepEqual(statusRows.map((item) => item.id), ['s1'], '前提：s1 在状态组里')
 
   const recent = deriveRecentRows({ list, statusRows })
-  // 状态组已经显示的 s1 不再重复出现；剩下按更新时间倒序，只取 5 个。
-  assert.equal(MAX_RECENT_ROWS, 5)
-  assert.deepEqual(recent.map((item) => item.id), ['s2', 's3', 's4', 's5', 's6'])
+  // 状态组已经显示的 s1 不再重复出现；剩下按更新时间倒序，默认只取 10 条。
+  assert.equal(DEFAULT_RECENT_ROWS, 10)
+  assert.deepEqual(recent.map((item) => item.id), idleIds.slice(0, 10))
   assert.equal(recent[0].title, '会话 s2')
-  assert.equal(recent[0].updatedAt, 800)
+  assert.equal(recent[0].updatedAt, 1000)
   // limit 可调；<= 0 表示不显示这一组。
   assert.deepEqual(deriveRecentRows({ list, statusRows, limit: 2 }).map((item) => item.id), ['s2', 's3'])
   assert.deepEqual(deriveRecentRows({ list, statusRows, limit: 0 }), [])
+  // 上限夹紧：传再大的数也只取 MAX_RECENT_ROWS 条（配置被手改成 999 也不会渲染上百个 chip）。
+  assert.equal(MAX_RECENT_ROWS, 20)
+  assert.equal(deriveRecentRows({ list, statusRows, limit: 999 }).length, idleIds.length, '12 条都能放下')
+  assert.deepEqual(deriveRecentRows({ list, statusRows, limit: 12 }).map((item) => item.id), idleIds)
+})
+
+test('最近会话条数设置：坏值落到默认值，越界值夹到范围内', () => {
+  // 24 个会话：多于上限 20，才能看出「999 被夹到上限」而不是「列表本来就这么长」。
+  const list = listOf(Array.from({ length: 24 }, (_, index) => row(`r${index}`, { updatedAt: 500 - index })))
+  // 缺键 / 非数值 → 默认值（老配置没有这个键时必须还能正常渲染）。
+  assert.equal(normalizeRecentRows(undefined), DEFAULT_RECENT_ROWS)
+  assert.equal(normalizeRecentRows(null), DEFAULT_RECENT_ROWS)
+  assert.equal(normalizeRecentRows('15'), DEFAULT_RECENT_ROWS)
+  assert.equal(normalizeRecentRows(Number.NaN), DEFAULT_RECENT_ROWS)
+  assert.equal(normalizeRecentRows(Number.POSITIVE_INFINITY), DEFAULT_RECENT_ROWS)
+  // 小数向下取整；0 / 负数夹到下限 1（隐藏整组是 showRecentSessions 的事，不是条数的事）。
+  assert.equal(MIN_RECENT_ROWS, 1)
+  assert.equal(normalizeRecentRows(7.9), 7)
+  assert.equal(normalizeRecentRows(0), MIN_RECENT_ROWS)
+  assert.equal(normalizeRecentRows(-3), MIN_RECENT_ROWS)
+  // 超过上限夹到上限。
+  assert.equal(normalizeRecentRows(999), MAX_RECENT_ROWS)
+  // 归一化后的值可以直接喂给 deriveRecentRows。
+  assert.equal(deriveRecentRows({ list, limit: normalizeRecentRows(6) }).length, 6)
+  assert.equal(deriveRecentRows({ list, limit: normalizeRecentRows(999) }).length, MAX_RECENT_ROWS)
 })
 
 test('最近会话：跳过空白占位行与子代理会话，坏输入返回空列表', () => {

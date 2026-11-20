@@ -185,12 +185,18 @@ function apply(ctx) {
   /**
    * 读一份「状态栏显示设置」快照。
    *
-   * 目前只有一个键（`showRecentSessions`），但它必须是个**不可变快照**：状态栏用
+   * 两个键（`showRecentSessions` / `recentSessionsLimit`），但必须是**不可变快照**：状态栏用
    * `useSyncExternalStore` 订阅它，配置对象本身是就地更新的，直接传 `config` 引用不变、
    * React 永远不会重渲染。所以每次配置变化都另造一个小对象。
-   * @returns {{ showRecentSessions: boolean }} 显示设置。
+   *
+   * 条数在这里就过一遍模型层的 {@link normalizeRecentRows}：配置是 localStorage 里的裸数据
+   * （旧版本缺键、手改成 999 都发生过），快照里只放已经夹好的整数，消费方不必各夹一次。
+   * @returns {{ showRecentSessions: boolean, recentSessionsLimit: number }} 显示设置。
    */
-  const readRailSettings = () => ({ showRecentSessions: config.showRecentSessions !== false })
+  const readRailSettings = () => ({
+    showRecentSessions: config.showRecentSessions !== false,
+    recentSessionsLimit: normalizeRecentRows(config.recentSessionsLimit),
+  })
 
   /** 状态栏显示设置的快照仓库（插件详情页设置区块与状态栏共用这一份）。 */
   const railSettings = createSnapshotStore(readRailSettings())
@@ -622,8 +628,11 @@ function apply(ctx) {
    */
   const patchConfig = (patch) => {
     const next = stores.patchConfig(patch ?? {})
+    const before = railSettings.getSnapshot()
     const settings = readRailSettings()
-    if (railSettings.getSnapshot().showRecentSessions !== settings.showRecentSessions) {
+    // 逐键比较而不是只比 `showRecentSessions`：快照多一个键时忘了加比较，
+    // 表现就是「设置改了、状态栏不动」，这种漏很难在代码评审里看出来。
+    if (Object.keys(settings).some((key) => before[key] !== settings[key])) {
       railSettings.set(settings)
     }
     scheduleTick()
@@ -637,6 +646,18 @@ function apply(ctx) {
    */
   const setShowRecentSessions = (visible) => {
     patchConfig({ showRecentSessions: visible === true })
+  }
+
+  /**
+   * 插件详情页设置：第二组「最近会话」最多留几条。
+   *
+   * 归一化在这里做一遍再落盘：越界 / 坏值不进 localStorage，免得下次升级时还得猜
+   * 「3.7 条」本来是什么意思。范围与默认值都在模型层（hub-model）。
+   * @param {number} limit 用户选中的条数。
+   * @returns {void}
+   */
+  const setRecentSessionsLimit = (limit) => {
+    patchConfig({ recentSessionsLimit: normalizeRecentRows(limit) })
   }
 
   /** 合并水位落盘。 */
@@ -816,9 +837,10 @@ function apply(ctx) {
       history: navHistory,
       goBack: () => navigateHistory(-1),
       goForward: () => navigateHistory(1),
-      // 插件详情页设置区块：显示设置快照 + 写入动作（状态栏读同一份快照）。
+      // 插件详情页设置区块：显示设置快照 + 两个写入动作（状态栏读同一份快照）。
       settings: railSettings,
       setShowRecentSessions,
+      setRecentSessionsLimit,
     },
   })
 
@@ -904,9 +926,10 @@ function apply(ctx) {
     /**
      * 状态栏显示设置（与插件详情页设置区块同一份快照）。
      *
-     * 形状 `{ showRecentSessions }`：`false` 表示状态栏不渲染第二组「最近会话」。
-     * 想验证设置区块的写入是否生效，先 `setConfig({ showRecentSessions: false })`，
-     * 再看这里的值与状态栏是否只剩「状态会话」一组。
+     * 形状 `{ showRecentSessions, recentSessionsLimit }`：前者 `false` 表示状态栏不渲染
+     * 第二组「最近会话」，后者是这一组最多留几条（默认 10，已归一化到可调范围）。
+     * 想验证设置区块的写入是否生效，先 `setConfig({ showRecentSessions: false })` 或
+     * `setConfig({ recentSessionsLimit: 15 })`，再看这里的值与状态栏是否跟着变。
      * @returns {object} 显示设置快照。
      */
     getSettings: () => ({ ...railSettings.getSnapshot() }),

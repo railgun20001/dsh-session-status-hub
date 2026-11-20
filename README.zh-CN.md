@@ -44,7 +44,7 @@
 | **后台任务** | 对话结束了，后台任务（`run_in_background`）还在跑 | 🔵 青点 + 「后台任务 ×N」 | **不点灯** |
 
 - **显示顺序 = 颜色顺序**（红 > 黄 > 绿 > 蓝 > 灰 > 青），同一类里更新时间新的靠前；默认 3 条 + `+N`。
-- **状态栏分两组**：「状态会话」之后跟一组「最近会话」——状态组里没有的会话按最近更新取最多 5 个，作为「刚才那个会话」的回头入口。最近会话**不弹通知、不点灯**，点击只是跳转。
+- **状态栏分两组**：「状态会话」之后跟一组「最近会话」——状态组里没有的会话按最近更新取最多 10 个（插件详情页里可选 3 / 5 / 10 / 15 / 20 条），作为「刚才那个会话」的回头入口。最近会话**不弹通知、不点灯**，点击只是跳转。
 - **已归档的会话两组都不显示**。
 - 空白「新会话」输入框里有未发送文字时，会以「未开始」出现；发送或清空即消失。
 - 「报错」在**点击该条目**或**正看着该会话且窗口聚焦**时自动确认；同一会话新的报错会重新亮起。
@@ -139,6 +139,7 @@ git clone https://github.com/railgun20001/dsh-session-status-hub.git
 | `colorMarkers` | `true` | 通知标题前的彩色圆点 |
 | `maxRememberedSessions` | `300` | 通知水位表最多记住多少个会话 |
 | `showRecentSessions` | `true` | 状态栏是否显示第二组「最近会话」（**插件详情页里有开关**） |
+| `recentSessionsLimit` | `10` | 第二组最多留几条（下拉选 3 / 5 / 10 / 15 / 20） |
 
 插件在同一前缀下还落了几份运行状态（排障、迁移或清理数据时需要知道它们的存在）：
 
@@ -150,7 +151,7 @@ git clone https://github.com/railgun20001/dsh-session-status-hub.git
 | `recent-v1` | 跨标签页去重窗口（4 秒内的同一事件只弹一次） |
 | `notify-log-v1` | 最近 20 条通知的落地结果 |
 
-**在插件详情页里改**：插件管理 → 本插件详情页的设置区块（`状态栏` → `显示「最近会话」组`）。在 DSH 窗口 DevTools 控制台里改（等价）：
+**在插件详情页里改**：插件管理 → 本插件详情页的设置区块（`状态栏` → `显示「最近会话」组`，以及紧跟其下的 `「最近会话」最多留几条`）。在 DSH 窗口 DevTools 控制台里改（等价）：
 
 ```js
 __DSH_SESSION_HUB__.getConfig()
@@ -167,7 +168,7 @@ __DSH_SESSION_HUB__.getRows()             // 当前状态栏行
 __DSH_SESSION_HUB__.getTaskbarState()     // red / yellow / green / none
 __DSH_SESSION_HUB__.testNotification()    // 弹一条测试通知，点它应跳回当前会话
 __DSH_SESSION_HUB__.getNotifyLog()        // 最近 20 条通知的落地结果
-__DSH_SESSION_HUB__.getSettings()         // { showRecentSessions }
+__DSH_SESSION_HUB__.getSettings()         // { showRecentSessions, recentSessionsLimit }
 ```
 
 宿主半只读诊断（源跟着当前 DSH 实例走，例如 Web 端 `http://127.0.0.1:8779`）：

@@ -43,9 +43,10 @@
  * 状态栏渲染成两组（见 hub-ui）：
  *
  *   1. **状态会话**（{@link deriveHubRows}）：上面那五类「当下有事」的会话；
- *   2. **最近会话**（{@link deriveRecentRows}）：状态组里没有的会话按更新时间取最近 5 个，
- *      作为「刚才那个会话」的回头入口——读完 / 确认完 / 跑完就从第一组消失的会话，
- *      还能在第二组点回去。两组不会重复显示同一个会话。
+ *   2. **最近会话**（{@link deriveRecentRows}）：状态组里没有的会话按更新时间取最近若干个
+ *      （默认 {@link DEFAULT_RECENT_ROWS} 个，可在插件详情页调），作为「刚才那个会话」的
+ *      回头入口——读完 / 确认完 / 跑完就从第一组消失的会话，还能在第二组点回去。
+ *      两组不会重复显示同一个会话。
  *
  * 这两组只影响**状态栏显示**；任务栏聚合（{@link aggregateTaskbarState}）只看第一组。
  *
@@ -115,15 +116,51 @@ export const HUB_FAILURE_OUTCOMES = Object.freeze(['error', 'interrupted'])
 export const MAX_HUB_ROWS = 40
 
 /**
- * 「最近会话」组最多显示多少个。
+ * 「最近会话」组的默认条数。
  *
  * 这一组是**状态消失后的回头入口**：状态栏只保留当下需要你处理 / 正在跑的会话，
  * 一个会话被读完、确认完、跑完之后就会从上面那组里消失；那一组只有 3 条默认可见，
- * 很快就没有地方回到刚才那个会话了。所以这里按「最近更新时间」补一排 5 个入口。
+ * 很快就没有地方回到刚才那个会话了。所以这里按「最近更新时间」补一排入口。
  *
- * 5 是刻意的上限：再多就会把状态栏挤成第二个侧栏，反而不如直接去侧栏点。
+ * 默认 10 条：够翻回上午那几个对话，又不至于把标题栏挤成第二个侧栏。用户可以在
+ * **插件详情页的设置区块**里改成 {@link MIN_RECENT_ROWS}～{@link MAX_RECENT_ROWS}
+ * 之间的任意值，那个值存在配置的 `recentSessionsLimit` 里（见 notify-core 的
+ * DEFAULT_CONFIG —— 两处默认值必须一致，test/hub-stores-test.mjs 有断言兜着）。
  */
-export const MAX_RECENT_ROWS = 5
+export const DEFAULT_RECENT_ROWS = 10
+
+/**
+ * 「最近会话」条数设置的下限。
+ *
+ * 至少留一条：把这一组隐藏起来是 `showRecentSessions`（整组开关）的事，
+ * 条数设置只负责「留几条」。0 会被 {@link normalizeRecentRows} 夹到 1。
+ */
+export const MIN_RECENT_ROWS = 1
+
+/**
+ * 「最近会话」条数设置的上限。
+ *
+ * 再往上就会把标题栏挤成第二个侧栏——真要看更久以前的对话，侧栏比标题栏合适。
+ * 上限同时兜住「手改配置写成 1000」这类坏数据，避免一次渲染上百个 chip。
+ */
+export const MAX_RECENT_ROWS = 20
+
+/**
+ * 把配置里的「最近会话」条数归一化成一个可用的整数。
+ *
+ * 配置来自用户手改的 `localStorage` 或旧版本插件留下的数据，可能缺键、是字符串、
+ * 是负数，或者大到离谱，所以模型层自己兜一道，渲染层不必重复校验：
+ *
+ *   - 非数值（含 `undefined` / `null` / `NaN`）→ {@link DEFAULT_RECENT_ROWS}；
+ *   - 其余先取整，再夹到 [{@link MIN_RECENT_ROWS}, {@link MAX_RECENT_ROWS}]。
+ *
+ * @param {unknown} value 配置里的原始值。
+ * @returns {number} 落在 [MIN_RECENT_ROWS, MAX_RECENT_ROWS] 的整数。
+ */
+export function normalizeRecentRows(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_RECENT_ROWS
+  return Math.min(MAX_RECENT_ROWS, Math.max(MIN_RECENT_ROWS, Math.floor(value)))
+}
 
 /**
  * 取会话展示标题。
@@ -489,7 +526,8 @@ export function deriveHubRows({
  * @param {object} input 输入。
  * @param {object} input.list 会话列表快照（`byId` 形状与 {@link deriveHubRows} 相同）。
  * @param {Array<{id: string}>} [input.statusRows] 「状态会话」组当前已经显示的行。
- * @param {number} [input.limit] 最多返回多少行（默认 {@link MAX_RECENT_ROWS}；<= 0 表示不显示该组）。
+ * @param {number} [input.limit] 最多返回多少行（默认 {@link DEFAULT_RECENT_ROWS}；
+ *   `<= 0` 表示不显示该组；超过 {@link MAX_RECENT_ROWS} 按上限截断）。
  * @param {string} [input.blankTitle] 空白占位行标题（这里只会用来做兜底，正常不会出现）。
  * @param {boolean} [input.includeSubagents] 是否包含子代理会话（默认 false）。
  * @param {readonly string[]|Set<string>|object} [input.archivedIds] 已归档会话 id 集合
@@ -499,7 +537,7 @@ export function deriveHubRows({
 export function deriveRecentRows({
   list,
   statusRows = [],
-  limit = MAX_RECENT_ROWS,
+  limit = DEFAULT_RECENT_ROWS,
   blankTitle = '新会话',
   includeSubagents = false,
   archivedIds = null,
@@ -507,6 +545,9 @@ export function deriveRecentRows({
   const byId = list?.byId
   if (byId === null || typeof byId !== 'object') return []
   if (!Number.isFinite(limit) || limit <= 0) return []
+  // 上限在这里再夹一道：调用方可能直接把配置里的数值传进来（旧配置 / 手改的
+  // localStorage 可能是 999），模型层兜住之后，渲染层就不必重复校验一遍。
+  const capped = Math.min(MAX_RECENT_ROWS, Math.floor(limit))
 
   const shown = new Set()
   if (Array.isArray(statusRows)) {
@@ -534,7 +575,7 @@ export function deriveRecentRows({
     if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
     return a.id.localeCompare(b.id)
   })
-  return rows.slice(0, limit)
+  return rows.slice(0, capped)
 }
 
 /**

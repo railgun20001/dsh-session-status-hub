@@ -72,7 +72,8 @@ do not auto-expire — the same lifecycle as DSH's own draft.
 ## Rail internals
 
 - **Two groups on one line**, split by a vertical rule: **Status Sessions** (the six states above,
-  3 visible + `+N`) and then **Recent Sessions** (up to 5, 3 visible + `+N`).
+  3 visible + `+N`) and then **Recent Sessions** (up to 10 by default, selectable as
+  3 / 5 / 10 / 15 / 20 in the plugin detail page; 3 visible + `+N`).
 - **The rail has two layers**: an outer, **non-scrolling** fixed strip that holds the `‹` / `›`
   navigation buttons pinned at the left, and an inner `overflow-x: auto` chip scroller (both groups
   live there). Scrolling the chips all the way right never scrolls the navigation away.
@@ -130,7 +131,7 @@ __DSH_SESSION_HUB__.getRunningJobs()     // { [sessionId]: { count, label } } �
 __DSH_SESSION_HUB__.refreshJobs()        // pull the job snapshot once right now, returns it (debugging)
 __DSH_SESSION_HUB__.getLocalUnread()     // plugin-side "finished in background, unseen" records
 __DSH_SESSION_HUB__.getNavHistory()      // { entries, index, canBack, canForward } — the history behind the ‹ › buttons
-__DSH_SESSION_HUB__.getSettings()        // { showRecentSessions } — same snapshot as the detail-page settings block
+__DSH_SESSION_HUB__.getSettings()        // { showRecentSessions, recentSessionsLimit } — same snapshot as the detail-page settings block
 __DSH_SESSION_HUB__.goBack()             // step back one Session (same path as the ‹ button)
 __DSH_SESSION_HUB__.goForward()          // step forward one Session (same path as the › button)
 __DSH_SESSION_HUB__.testNotification()   // fire a test toast; clicking it should jump back

@@ -1549,13 +1549,16 @@ test('历史里的会话已经不在目录时，后退不跳转也不移动游�
   }
 })
 
-test('显示设置：默认显示「最近会话」，setConfig 关掉后快照与存储同步', async () => {
+test('显示设置：默认显示「最近会话」、默认 10 条，setConfig 后快照与存储同步', async () => {
   const harness = await createHarness({ sessions: [sessionRow('s1')] })
   try {
     await settle()
     const api = globalThis.__DSH_SESSION_HUB__
     assert.equal(api.getSettings().showRecentSessions, true, '默认显示「最近会话」组')
     assert.equal(api.getConfig().showRecentSessions, true)
+    // 条数默认 10，且在快照里已经归一化成整数。
+    assert.equal(api.getSettings().recentSessionsLimit, 10)
+    assert.equal(api.getConfig().recentSessionsLimit, 10)
 
     api.setConfig({ showRecentSessions: false })
     assert.equal(api.getSettings().showRecentSessions, false)
@@ -1564,6 +1567,15 @@ test('显示设置：默认显示「最近会话」，setConfig 关掉后快照�
 
     api.setConfig({ showRecentSessions: true })
     assert.equal(api.getSettings().showRecentSessions, true)
+
+    // 条数：改完立刻进快照并落盘；越界值在快照里被夹住（存储里仍是用户写下的值）。
+    api.setConfig({ recentSessionsLimit: 15 })
+    assert.equal(api.getSettings().recentSessionsLimit, 15)
+    assert.equal(JSON.parse(harness.state.storage.get('dsh-session-status-hub/config-v1')).recentSessionsLimit, 15)
+    api.setConfig({ recentSessionsLimit: 999 })
+    assert.equal(api.getSettings().recentSessionsLimit, 20, '快照里夹到上限')
+    api.setConfig({ recentSessionsLimit: 0 })
+    assert.equal(api.getSettings().recentSessionsLimit, 1, '0 夹到下限（隐藏整组用 showRecentSessions）')
   } finally {
     harness.dispose()
     harness.restore()

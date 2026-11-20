@@ -37,6 +37,7 @@
  *   goForward?: () => boolean,
  *   settings?: object,
  *   setShowRecentSessions?: (visible: boolean) => void,
+ *   setRecentSessionsLimit?: (limit: number) => void,
  * }} options.deps 组件要用的动作与状态仓库。
  * @returns {void}
  */
@@ -106,6 +107,7 @@ export function registerHubSlots({ ctx, pluginId, deps }) {
         const SettingsPanel = createHubSettingsPanel(React, {
           settings: deps.settings,
           setShowRecentSessions: deps.setShowRecentSessions,
+          setRecentSessionsLimit: deps.setRecentSessionsLimit,
         })
         scoped.slots.inject('plugins.bundle.config', () => {
           try {

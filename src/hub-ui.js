@@ -27,8 +27,9 @@
  * 状态栏一行里并排两组（中间用一条竖直分隔线断开）：
  *
  *   - **状态会话**（`t('label')`）：当下需要你处理 / 正在跑的会话，默认显示 3 条 + `+N`；
- *   - **最近会话**（`t('recent.label')`）：状态组里没有的会话按更新时间最多取 5 个，同样默认
- *     显示 3 条 + `+N`，作为「刚才那个会话」的回头入口；两组不会出现同一个会话。
+ *   - **最近会话**（`t('recent.label')`）：状态组里没有的会话按更新时间取最近若干个
+ *     （默认 {@link DEFAULT_RECENT_ROWS} 个，可在插件详情页调），同样默认显示 3 条 + `+N`，
+ *     作为「刚才那个会话」的回头入口；两组不会出现同一个会话。
  *
  * ## 滚轮与「不参与滚动」的导航
  *
@@ -59,10 +60,12 @@
  * 两个按钮挂在**不滚动的外层**上：chip 区横向滚到最右时它们仍固定在最左，不会被滚出视野
  * （详见下面「滚轮与『不参与滚动』的导航」）。
  *
- * ## 「最近会话」可以关掉
+ * ## 「最近会话」可以关掉，也可以调条数
  *
- * 第二组是否显示由配置里的 `showRecentSessions` 决定（默认显示），设置入口在
- * **插件详情页的设置区块**（{@link createHubSettingsPanel}，注册进 `plugins.bundle.config`）。
+ * 第二组是否显示由配置里的 `showRecentSessions` 决定（默认显示），显示几条由
+ * `recentSessionsLimit` 决定（默认 {@link DEFAULT_RECENT_ROWS}，越界值由模型层的
+ * {@link normalizeRecentRows} 夹住）。两个设置入口在**插件详情页的设置区块**
+ * （{@link createHubSettingsPanel}，注册进 `plugins.bundle.config`）。
  * 关掉后只渲染「状态会话」一组，导航按钮、滚轮、分组折叠等都不受影响。
  *
  * @module dsh-session-status-hub/hub-ui
@@ -80,6 +83,15 @@ function createFallbackT(dict) {
     return params === undefined ? text : text.replace(/\{(\w+)\}/g, (match, name) => String(params[name] ?? match))
   }
 }
+
+/**
+ * 「最近会话」组一次铺开几条（其余收在 `+N` 里）。
+ *
+ * 与「上限」是两件事：上限（配置里的 `recentSessionsLimit`）决定这一组**留**几条，
+ * 这里决定默认**看得见**几条。设置区块的说明文字里那个「前 N 条」就用这个常量算，
+ * 所以改成 4 条时界面说法会跟着变，不会出现「文案说 3、实际铺 4」。
+ */
+const RECENT_VISIBLE_ROWS = 3
 
 /**
  * 创建状态栏组件。
@@ -118,8 +130,11 @@ function createSessionHubRail(React, deps, variant = 'header') {
   /** 会话导航历史的缺省快照：没有注入时两个按钮都置灰（没有可去的地方）。 */
   const EMPTY_NAV = Object.freeze({ entries: Object.freeze([]), index: -1, canBack: false, canForward: false })
   const EMPTY_NAV_STORE = { subscribe: () => () => {}, getSnapshot: () => EMPTY_NAV }
-  /** 显示设置的缺省快照：没有注入时按默认值（显示「最近会话」）渲染。 */
-  const DEFAULT_SETTINGS = Object.freeze({ showRecentSessions: true })
+  /** 显示设置的缺省快照：没有注入时按默认值（显示「最近会话」、默认条数）渲染。 */
+  const DEFAULT_SETTINGS = Object.freeze({
+    showRecentSessions: true,
+    recentSessionsLimit: DEFAULT_RECENT_ROWS,
+  })
   const EMPTY_SETTINGS_STORE = { subscribe: () => () => {}, getSnapshot: () => DEFAULT_SETTINGS }
 
   /** 文案回落：插槽没有绑定 locale 时也能显示中文。 */
@@ -244,9 +259,11 @@ function createSessionHubRail(React, deps, variant = 'header') {
     const jobs = useSnapshot(deps.jobs ?? EMPTY_JOBS_STORE)
     // 会话导航历史：只读快照，用来决定 ‹ › 两个按钮此刻可不可点。
     const nav = useSnapshot(deps.history ?? EMPTY_NAV_STORE)
-    // 状态栏显示设置：目前只有「是否显示最近会话组」（插件详情页的设置区块可切换）。
+    // 状态栏显示设置：「是否显示最近会话组」与「这一组留几条」（插件详情页的设置区块可改）。
     const settings = useSnapshot(deps.settings ?? EMPTY_SETTINGS_STORE)
     const showRecent = settings?.showRecentSessions !== false
+    // 条数走模型层的归一化：配置是用户手改得动的数据，越界 / 坏类型都在这里被夹回来。
+    const recentLimit = normalizeRecentRows(settings?.recentSessionsLimit)
     const rows = deriveHubRows({
       list,
       statuses,
@@ -258,17 +275,18 @@ function createSessionHubRail(React, deps, variant = 'header') {
       archivedIds,
       now: Date.now(),
     })
-    // 「最近会话」：状态组里没有的会话按更新时间取最近几个（默认 5），作为回头入口。
-    // 判据与排序都在模型层（deriveRecentRows），这里只负责渲染。
+    // 「最近会话」：状态组里没有的会话按更新时间取最近几条（默认 10，可设置），
+    // 作为回头入口。判据与排序都在模型层（deriveRecentRows），这里只负责渲染。
     // 设置里关掉「最近会话」时连推导都省掉（少一次排序，也避免上游改动时白算）。
     const recentRows = showRecent ? deriveRecentRows({
       list,
       statusRows: rows,
+      limit: recentLimit,
       blankTitle: t('blank.title'),
       archivedIds,
     }) : []
     const [expanded, setExpanded] = React.useState(false)
-    // 「最近会话」组的 3 条 → 全部（与状态组的 `expanded` 同一套路，只是各自独立）。
+    // 「最近会话」组的「铺开 RECENT_VISIBLE_ROWS 条 → 全部」（与状态组的 `expanded` 同一套路，各自独立）。
     const [recentExpanded, setRecentExpanded] = React.useState(false)
     // 两组各自的「整组收起」开关：点组标题切换。它与 `expanded`（3 条 → 全部）是两件事：
     //   - expanded：这一组显示多少条（默认 3 条，其余收在 +N 里）；
@@ -277,7 +295,7 @@ function createSessionHubRail(React, deps, variant = 'header') {
     const [recentCollapsed, setRecentCollapsed] = React.useState(false)
     const visibleRows = expanded ? rows : rows.slice(0, 3)
     const hiddenCount = rows.length - visibleRows.length
-    const visibleRecentRows = recentExpanded ? recentRows : recentRows.slice(0, 3)
+    const visibleRecentRows = recentExpanded ? recentRows : recentRows.slice(0, RECENT_VISIBLE_ROWS)
     const hiddenRecentCount = recentRows.length - visibleRecentRows.length
 
     // 滚轮横向滚动：chip 区是一行横向排列的条目，溢出时只有纵向滚轮可用，浏览器不会自动折算。
@@ -498,9 +516,9 @@ function createSessionHubRail(React, deps, variant = 'header') {
       'aria-label': t('aria', { count: rows.length }),
     }, statusChildren))
 
-    // ---- 第二组：最近会话（刚读完 / 刚确认 / 刚跑完的会话回头入口，最多 5 个）----
-    // 这一组不参与第一组的「3 条折叠」：上限本身就由模型层的 MAX_RECENT_ROWS 兜住，
-    // 再折一次只会让「最近」变成「还得点一下才能看到」。
+    // ---- 第二组：最近会话（刚读完 / 刚确认 / 刚跑完的会话回头入口，条数可设置）----
+    // 这一组与第一组同一套路：模型层按 `recentSessionsLimit` 截好上限（默认 10），
+    // 渲染层只铺开前 3 条，其余收在 `+N` 里——上限管「留几条」，`+N` 管「铺开几条」。
     if (recentRows.length > 0) {
       const recentChildren = [
         groupToggle('label', 'recent', t('recent.label'), recentCollapsed, recentRows.length,
@@ -529,7 +547,7 @@ function createSessionHubRail(React, deps, variant = 'header') {
             'aria-label': t('recent.more', { count: hiddenRecentCount }),
             onClick: () => setRecentExpanded(true),
           }, `+${hiddenRecentCount}`))
-        } else if (recentExpanded && recentRows.length > 3) {
+        } else if (recentExpanded && recentRows.length > RECENT_VISIBLE_ROWS) {
           recentChildren.push(h('button', {
             key: 'recent-collapse',
             type: 'button',
@@ -649,6 +667,31 @@ function createSessionHubRowHint(React, deps) {
 }
 
 /**
+ * 「最近会话」条数下拉的可选档位。
+ *
+ * 只给几档而不是随便填：这一组是回头入口，3 / 5 / 10 / 15 / 20 已经覆盖「只看刚才那两个」
+ * 到「把今天的都摆出来」的全部实际需求，档位也都落在模型层
+ * [{@link MIN_RECENT_ROWS}, {@link MAX_RECENT_ROWS}] 之内（单测有断言）。
+ */
+const RECENT_ROWS_CHOICES = Object.freeze([3, 5, 10, 15, 20])
+
+/** 条数下拉的 `id`（`<label for>` 指过来，读屏点标签也能聚焦到下拉）。 */
+const RECENT_ROWS_SELECT_ID = 'dsh-hub-recent-sessions-limit'
+
+/**
+ * 造本次渲染的条数选项：预设档位 + 当前值。
+ *
+ * 当前值不在预设里时补进去（用户可能从控制台写过 7 这种值）——否则 `<select>` 会显示成
+ * 空白，看起来像「这一项坏了」。补进去后按升序排，选中项的位置仍然符合直觉。
+ * @param {number} current 当前生效的条数（已归一化）。
+ * @returns {number[]} 升序的候选条数。
+ */
+function recentRowsChoices(current) {
+  if (RECENT_ROWS_CHOICES.includes(current)) return [...RECENT_ROWS_CHOICES]
+  return [...RECENT_ROWS_CHOICES, current].sort((a, b) => a - b)
+}
+
+/**
  * 创建「插件详情页里的设置区块」组件。
  *
  * ## 为什么长在这里
@@ -659,24 +702,32 @@ function createSessionHubRowHint(React, deps) {
  *
  * 这套设置**只影响状态栏显示**，不走宿主半、不改投影与通知：
  *
- *   - `showRecentSessions`（默认 `true`）：是否渲染状态栏第二组「最近会话」。
+ *   - `showRecentSessions`（默认 `true`）：是否渲染状态栏第二组「最近会话」；
+ *   - `recentSessionsLimit`（默认 {@link DEFAULT_RECENT_ROWS}）：这一组最多留几条。
  *
  * 值存在客户端配置里（`localStorage` 的 `<pluginId>/config-v1`，与 `@see notify-core` 的
  * `DEFAULT_CONFIG` 同一份），由 client-main 的 `patchConfig` 包装统一落盘并广播给状态栏，
- * 因此勾选/取消的下一帧状态栏就跟着变，刷新页面依然生效。
+ * 因此勾选/取消、换一个条数的下一帧状态栏就跟着变，刷新页面依然生效。
+ *
+ * 条数用下拉而不是数字输入框：这一组是回头入口，只有几档有意义；下拉也省掉「输入框删空了
+ * 该显示什么」「打一半的 1 被当成 1 条」这些边界。
  *
  * @param {object} React React 运行时（由客户端模块表提供）。
  * @param {{
  *   settings?: { subscribe: (listener: () => void) => () => void, getSnapshot: () => object },
  *   setShowRecentSessions?: (visible: boolean) => void,
- * }} deps 显示设置快照与写入动作（都来自 client-main）。
+ *   setRecentSessionsLimit?: (limit: number) => void,
+ * }} deps 显示设置快照与两个写入动作（都来自 client-main）。
  * @returns {Function} React 函数组件。
  */
 function createHubSettingsPanel(React, deps) {
   const h = React.createElement
   const fallbackT = createFallbackT(HUB_STRINGS.zh)
-  /** 缺省设置：与 notify-core 的 DEFAULT_CONFIG 保持一致（默认显示最近会话）。 */
-  const DEFAULT_SETTINGS = Object.freeze({ showRecentSessions: true })
+  /** 缺省设置：与 notify-core 的 DEFAULT_CONFIG 保持一致（显示最近会话、默认条数）。 */
+  const DEFAULT_SETTINGS = Object.freeze({
+    showRecentSessions: true,
+    recentSessionsLimit: DEFAULT_RECENT_ROWS,
+  })
   const EMPTY_SETTINGS_STORE = { subscribe: () => () => {}, getSnapshot: () => DEFAULT_SETTINGS }
 
   /**
@@ -704,14 +755,35 @@ function createHubSettingsPanel(React, deps) {
     '.dsh-hub-cfg__text{display:flex;flex-direction:column;gap:2px;min-width:0}',
     '.dsh-hub-cfg__label{font-size:13px;line-height:1.4}',
     '.dsh-hub-cfg__hint{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}',
+    // 「条数」缩进到勾选框文字那一列（14px 框 + 8px 间距），读起来是上一个开关的下级设置。
+    // margin-top 补一点呼吸：上级说明可能折成两三行，光靠容器 8px 间距会让人把这一项读成续行。
+    '.dsh-hub-cfg__field{display:flex;flex-direction:column;gap:4px;margin:2px 0 0 22px}',
+    '.dsh-hub-cfg__sublabel{font-size:12px;line-height:1.4;color:var(--dsw-alias-label-secondary)}',
+    '.dsh-hub-cfg__select{align-self:flex-start;min-width:88px;margin-top:2px;padding:3px 6px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;transition:border-color .12s ease,opacity .12s ease}',
+    '.dsh-hub-cfg__select:hover:not(:disabled){border-color:var(--dsw-alias-border-l2)}',
+    // 焦点环与勾选框同款（2px + 2px 偏移），避免同一区块里两种贴边距离。
+    '.dsh-hub-cfg__select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+    '.dsh-hub-cfg__select:disabled{opacity:.5;cursor:default}',
   ].join('')
 
   return function SessionHubSettings(props) {
     const t = typeof props?.t === 'function' ? props.t : fallbackT
     const settings = useSnapshot(deps.settings ?? EMPTY_SETTINGS_STORE)
     const setShowRecent = typeof deps.setShowRecentSessions === 'function' ? deps.setShowRecentSessions : null
+    const setRecentLimit = typeof deps.setRecentSessionsLimit === 'function' ? deps.setRecentSessionsLimit : null
     // 只有显式 false 才算关：老配置里没有这个键时按默认显示。
     const checked = settings?.showRecentSessions !== false
+    // 条数同样按模型层归一化后再显示：settings 里可能是老配置缺键、也可能是手改的越界值。
+    const limit = normalizeRecentRows(settings?.recentSessionsLimit)
+    // 整组关掉时条数没有落点，置灰（值仍然保留，重新勾上立刻恢复）。
+    const limitDisabled = setRecentLimit === null || !checked
+    // 说明文字按状态切换：置灰时若还写着「默认几条、先铺几条」就像在指挥一个坏掉的控件，
+    // 而禁用控件不可聚焦，读屏用户也听不到任何解释——所以这里必须把原因说出来。
+    const limitHint = !checked
+      ? t('settings.recentLimit.offHint')
+      // 两个数都从代码算：上限取模型层默认值，铺开条数取 RECENT_VISIBLE_ROWS，
+      // 文案里不写死数字，改常量时界面不会说谎。
+      : t('settings.recentLimit.hint', { limit: DEFAULT_RECENT_ROWS, visible: RECENT_VISIBLE_ROWS })
 
     return h('div', {
       className: 'dsh-hub-cfg',
@@ -736,6 +808,35 @@ function createHubSettingsPanel(React, deps) {
           h('span', { key: 'label', className: 'dsh-hub-cfg__label' }, t('settings.showRecent')),
           h('span', { key: 'hint', className: 'dsh-hub-cfg__hint' }, t('settings.showRecent.hint')),
         ]),
+      ]),
+      h('div', { key: 'limit', className: 'dsh-hub-cfg__field' }, [
+        h('label', {
+          key: 'label',
+          className: 'dsh-hub-cfg__sublabel',
+          htmlFor: RECENT_ROWS_SELECT_ID,
+        }, t('settings.recentLimit')),
+        h('select', {
+          key: 'select',
+          id: RECENT_ROWS_SELECT_ID,
+          className: 'dsh-hub-cfg__select',
+          'data-dsh-hub-setting': 'recent-sessions-limit',
+          value: String(limit),
+          disabled: limitDisabled,
+          onChange: (event) => {
+            if (setRecentLimit === null) return
+            // 顺手挡掉空值（`Number('')` 是 0，会被归一化成 1 条，看起来像自己跳了一档）；
+            // 越界与取整交给写入方（client-main 的 setRecentSessionsLimit）。
+            const raw = event?.target?.value
+            if (typeof raw !== 'string' || raw === '') return
+            const next = Number(raw)
+            if (!Number.isFinite(next)) return
+            setRecentLimit(next)
+          },
+        }, recentRowsChoices(limit).map((value) => h('option', {
+          key: value,
+          value: String(value),
+        }, t('settings.recentLimit.option', { count: value })))),
+        h('span', { key: 'hint', className: 'dsh-hub-cfg__hint' }, limitHint),
       ]),
     ])
   }

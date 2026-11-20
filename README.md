@@ -109,6 +109,7 @@ Config lives in `localStorage` under `dsh-session-status-hub/config-v1`; default
 | `raiseWindow` | `true` | bring the desktop window forward on notification click |
 | `maxRememberedSessions` | `300` | cap on the notification watermark table |
 | `showRecentSessions` | `true` | whether the rail shows the Recent Sessions group (**toggle in the plugin detail page**) |
+| `recentSessionsLimit` | `10` | how many Recent Sessions to keep (3 / 5 / 10 / 15 / 20, **dropdown in the plugin detail page**) |
 
 From the DSH DevTools console (same effect):
 

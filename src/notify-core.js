@@ -94,6 +94,18 @@ export const DEFAULT_CONFIG = Object.freeze({
    * 「状态会话」一组（导航按钮、滚轮、分组折叠都不受影响）。
    */
   showRecentSessions: true,
+  /**
+   * 状态栏第二组「最近会话」最多显示多少条。
+   *
+   * 同样是**状态栏显示偏好**（与通知无关，理由同上）。默认 10 条，用户可以在插件
+   * 详情页的设置区块里改；配置层只收非负数字（小数取整），可调范围与最终归一化
+   * 在模型层（hub-model 的 MIN_RECENT_ROWS / MAX_RECENT_ROWS / normalizeRecentRows），
+   * 读取方一律过一遍它——这样「用户手写成 999」也不会变成上百个 chip。
+   *
+   * 注意：默认值必须与 hub-model 的 DEFAULT_RECENT_ROWS 一致（两处字面量，
+   * 因为 bundled 模块之间不互相 import）；test/hub-stores-test.mjs 断言它们相等。
+   */
+  recentSessionsLimit: 10,
   /** 水位表保留条数上限（按 updatedAt 新的优先）。 */
   maxRememberedSessions: 300,
 })
