@@ -9,11 +9,11 @@
 | **报错** `error` | 宿主投影 `hubTurnOutcome.outcome ∈ error / interrupted`，且该 `seq` 未被确认 |
 | **等待回答** `answer` | `uiSession.sessionStatus.pendingInteraction.kind ∈ approval / plan-review / question` |
 | **待查看** `unread` | `sessionStatus.completionUnread === true`（原生「未读完成」绿点）**或**本插件补记的「后台完成」 |
-| **运行中** `running` | `sessionStatus.running` 或会话行 `running` |
+| **运行中** `running` | `sessionStatus.running` 或会话行 `running`，**或**父会话 `subagentCatalog` 投影里还有子会话在跑（见 1.5） |
 | **未开始** `draft` | `localStorage["dsh.conversation.<sessionId>"].draft.text` 去空白后非空；当前主视图会话还读 `uiSession.current.hooks.input.draft`（ui-conversation 的实时输入草稿） |
 | **后台任务** `jobs` | 宿主半聚合的「该会话仍有状态为 running / stopping 的后台任务」（`POST /dsh-session-status-hub/jobs` 的轮询快照） |
 
-- **判定顺序**（一个会话归到哪一类，取第一个命中的）与显示顺序无关：等待回答 > 报错 > 运行中 > 待查看 > 未开始 > 后台任务。既在等你回答、上一轮又还没确认失败时按「等待回答」显示；全部既有状态（含草稿）都优先于「后台任务」兜底。
+- **判定顺序**（一个会话归到哪一类，取第一个命中的）与显示顺序无关：等待回答 > 报错 > 运行中（含子智能体在跑） > 待查看 > 未开始 > 后台任务。既在等你回答、上一轮又还没确认失败时按「等待回答」显示；全部既有状态（含草稿）都优先于「后台任务」兜底。
 
 ## 1.1 会话行状态点：现状与同步
 
@@ -26,7 +26,7 @@
 | 优先级 | 条件 | 圆点 | 说明 |
 |---|---|---|---|
 | 1 | `pendingInteraction.kind` ∈ approval / plan-review / question | 🟡 warning | 等你批/等你答 |
-| 2 | `sessionStatus.running`（含子代理运行） | 🔵 ongoing | 正在跑 |
+| 2 | `sessionStatus.running`（**只算自己的回合**，不含子智能体；子智能体的数量是下面那条附加状态行） | 🔵 ongoing | 正在跑 |
 | 3 | `completionUnread === true` | 🟢 done | 「已完成未查看」 |
 | 4 | 以上都不是 | — | 空闲；此时行首位置才轮到插件插槽 `sidebar.session.row.leading` |
 
@@ -107,6 +107,21 @@ DSH 的后台任务（`run_in_background` 的 shell 命令等）注册在**宿�
 - **性能**：单次聚合是「在挂会话数 × 一次内存读」，远低于为每个会话开一条 roster 流（那是会话头任务列表的方案）。5 秒的轮询周期对「状态栏提醒」粒度绰绰有余。
 - **降级**：宿主半是旧构建（路由返回 `unknown-action`）时，客户端**锁定降级**——不再请求，「后台任务」状态静默消失，其余五类状态、通知与任务栏完全不受影响；重启 DSH 对齐版本后自动恢复。普通网络失败只算「这次没拿到」，保留上一份快照（青点不闪没），下一轮照常再试。
 - **隐私边界**：任务标签（label）是 agent 自己起的命令行，状态栏只显示**第一个任务**的标签与任务数（`×N`），悬停提示同源；任务输出一个字节都不进入插件状态。
+
+## 1.5 子智能体在跑：父会话为什么仍要算「运行中」
+
+`subagent` 这类工具的契约是「启动一个独立管理的子智能体，然后**立刻返回**」：父会话的回合照常 `turn/end`（reason `completed`），子智能体在后台继续跑，跑完后再给父会话送回一条消息。这段时间里父会话的 `sessionStatus.running` 是 `false`——它的回合确实已经结束了。
+
+只认 `sessionStatus.running` 会得到自相矛盾的界面：官方侧栏那一行明确写着「1 个子智能体运行中」（蓝色 ongoing 状态行），状态栏里却**找不到这个会话**——它没在跑、没等你回答、也没有未读补记，于是六类状态一条都不命中。参考对话 `session-c4a7dfb0` 就是这个形状：父回合 10:21:52 结束，子智能体一直跑到 10:23:41。
+
+- **判据与官方同源**：父会话上的 `subagentCatalog` 投影（直接子会话清单 `{ id, createdAt, mode, label? }`，由 `dsh-subagent` 注册、随会话列表 RPC 一起下发）加每个子会话的 `running`。官方 `dsh-client-ui-workspace` 的 `runningChildCount` 就是这两者的组合：
+  `statuses.get(childId)?.running ?? list.byId[childId]?.running`。
+  这里逐字对齐（含 `??` 而不是 `||`：状态快照明确说 `false` 时，不该被列表行上的旧值翻回 true）。
+- **归类**：只要还有子智能体在跑，这个会话就归「运行中」（蓝点），并在 chip 上带 `·子智能体×N`，悬停提示同源。它**不点亮任务栏**，与普通的运行中同款。
+- **优先级不变**：这只是把「运行中」的来源从一处扩成两处，仍排在等待回答、报错之后，待查看之前（官方侧栏同口径：pending > running > completed）。
+- **跑完后的回落**：子智能体结束后不再算运行中——有未读补记就变绿「待查看」，没有就从状态栏消失（与之前一致）。
+- **子会话本身仍然不显示**：`origin: 'subagent'` 的行照旧按 `includeSubagents` 过滤，避免一次任务被子智能体的成败淹没；补上的只是「父会话还在干活」这一条事实。
+- **坏数据**：目录不是数组、条目不是对象、缺 `id`、状态表缺失，一律算 0，不抛错（`runningSubagentCountOf` 的单测覆盖了这些形状）。
 
 ## 2. 界面实现细节
 
@@ -262,7 +277,7 @@ __DSH_SESSION_HUB__.pingHost()         // 'present' / 'absent' / 'unknown'
 - **从 0.1.x 升级**：插件 id 变了，localStorage 键前缀随之变化；客户端半启动时会把旧前缀下的配置 / 报错确认 / 补记搬一次（新键已有数据则不覆盖），搬完删掉旧键。
 - **宿主半挂内部路由**：`POST /dsh-session-status-hub/{ping,debug,warmup,raise,taskbar,jobs}`。同源，且只接受 POST + 签名头；只做「提窗口 / 画状态点 / 聚合后台任务 / 只读诊断」，`/jobs` 只回任务数与命令标签，不读任务输出。签名头只用来挡跨站触发，不是鉴权；worker 空闲 10 分钟退出，状态点亮着时保持。
 
-## 8. 手工验收（16 条）
+## 8. 手工验收（17 条）
 
 1. 在 A 会话发一个长任务，切到 B 会话 / 别的应用 → **任务栏不点灯**（运行中不亮），状态栏出现蓝色脉冲点「运行中」；
 2. 任务完成后 → 弹「DSH · 任务完成」，状态栏出现绿点「待查看」，任务栏转绿，点 chip / 通知回到 A；
@@ -280,3 +295,4 @@ __DSH_SESSION_HUB__.pingHost()         // 'present' / 'absent' / 'unknown'
 14. 依次点开 A → B → C 三个会话，然后点状态栏最左端的 `‹` → 回到 B，再点 `‹` 回到 A（此时 `‹` 置灰），点 `›` 又回到 B / C；在 B 的位置直接点开新会话 D，`›` 应当置灰（前进分支被截断）。`getNavHistory()` 能看到 `entries` 与 `index` 的变化；
 15. 打开「插件」→ 本插件详情页 → 设置区块里取消勾选「显示『最近会话』组」：状态栏第二组立刻消失、第一组与 ‹ › 按钮不变；刷新页面后仍然不显示；重新勾选后回来。取消勾选时「最多留几条」变灰，下面的说明改成「先勾上上面那一项」；把条数从 10 改成 5（或 15）后，状态栏第二组的条数上限立刻跟着变，`+N` 数字与展开后的条数一起变；
 16. 在 A 会话里发一个带 `run_in_background` 的长任务，等 agent 交差（回合完成）→ 状态栏出现青色圆点「后台任务」，任务栏不点灯、不弹额外通知；悬停 chip 能看到命令标签；多个任务时显示 `×N`。任务结束后（下一轮轮询，最多 5 秒）青点消失。控制台 `getRunningJobs()` 只应看到 `{ count, label }`，不应出现任务输出；`inspect().jobsRoute` 应为 `supported`。
+17. 在 A 会话里让 agent 起一个子智能体（`subagent`，例如「并行让两个子智能体各查一件事」）→ 父回合先结束、子智能体仍在跑：左侧那一行会显示「子智能体运行中」，状态栏也必须出现 A 的蓝色「运行中 ·子智能体×N」chip（悬停提示带数量与标题），任务栏不点灯。子智能体跑完后 chip 消失（或有未读补记时变绿「待查看」）。`inspect().subagentSessions` 在子智能体运行期间应为 1；一直是 0 而侧栏明明写着「子智能体运行中」，说明上游 `subagentCatalog` 投影换了形状。

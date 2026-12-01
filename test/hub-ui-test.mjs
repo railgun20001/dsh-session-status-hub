@@ -1193,6 +1193,59 @@ test('后台任务：渲染成青色实心点 chip，带 ×N 与命令标签提�
   assert.doesNotMatch(titlesOf([singleChip])[0], /×1/)
 })
 
+test('子智能体在跑：父会话即使回合已结束也渲染成「运行中」chip，并带上数量', () => {
+  // 参考对话 session-c4a7dfb0 的真实形状：父回合 turn/end（completed）先落地，
+  // 子智能体在后台继续跑——父会话自己的 status.running 是 false，官方侧栏说的是
+  // 「子智能体运行中」。状态栏必须跟着显示这个会话，否则它会凭空消失。
+  const list = {
+    byId: {
+      parent: row('parent', { updatedAt: 500 }),
+      child: row('child', { origin: 'subagent', running: true, updatedAt: 400 }),
+    },
+    projectionsBySession: {
+      parent: {
+        values: {
+          hubTurnOutcome: { outcome: 'completed', seq: 9, turn: 1, time: 1, code: null, message: null },
+          subagentCatalog: [{ id: 'child', createdAt: 1, mode: 'continuable', label: '查 echarts 迁移' }],
+        },
+      },
+    },
+  }
+  const statuses = new Map([
+    ['parent', { running: false, completionUnread: false }],
+    ['child', { running: true }],
+  ])
+  const Rail = loadFactory()(reactStub(), {
+    openSession: () => {},
+    ackError: () => {},
+    acks: storeOf({}),
+  })
+  const tree = Rail({
+    useSessions: (selector) => selector(list),
+    useSessionStatus: (selector) => selector(statuses),
+  })
+  const runningChips = chipsOf(tree, 'dsh-hub__chip--running')
+  assert.equal(runningChips.length, 1, '父会话应当渲染成「运行中」chip')
+  assert.equal(chipsOf(tree, 'dsh-hub__chip--recent').some((chip) => collectText(chip).includes('会话 parent')), false, '已进状态组的会话不重复出现在最近会话里')
+  // 可见那一格直接说子智能体（蓝点已表达「在跑」，两句话叠在一起只会挤掉标题）；
+  // 悬停 / 无障碍提示把「运行中」与数量一起说全。
+  assert.equal(collectText(findAll(runningChips[0], (node) => node.props?.className === 'dsh-hub__state')[0]).join(''), '子智能体×1')
+  assert.match(String(runningChips[0].props.title), /运行中（子智能体×1）/)
+  assert.match(String(runningChips[0].props['aria-label']), /运行中（子智能体×1）/)
+  assert.match(String(runningChips[0].props.title), /会话 parent/)
+
+  // 子智能体跑完后：没有任何状态的父会话（主视图，无未读记账）不再占位。
+  const finished = new Map([
+    ['parent', { running: false, completionUnread: false }],
+    ['child', { running: false }],
+  ])
+  const afterTree = Rail({
+    useSessions: (selector) => selector(list),
+    useSessionStatus: (selector) => selector(finished),
+  })
+  assert.equal(chipsOf(afterTree, 'dsh-hub__chip--running').length, 0)
+})
+
 test('后台任务的点：实心青绿圆点，形状与其余状态点同款（不描边、不透明、不动画）', () => {
   // 直接对 CSS 文本下断言：这是唯一能钉住「长什么样」的地方，而图形样式恰恰最容易
   // 悄悄退化（0.5.x 期间它曾是空心紫圈，后来还漏接过一次数据源）。

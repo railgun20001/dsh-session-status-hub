@@ -466,16 +466,22 @@ function createSessionHubRail(React, deps, variant = 'header') {
         const jobLabelText = isJobs && typeof row.jobLabel === 'string' && row.jobLabel !== ''
           ? ` · ${row.jobLabel}`
           : ''
+        // 「运行中」有两种真相：这个会话自己的回合在跑，或者父回合已经结束、子智能体还在跑
+        // （数据见 hub-model 的 runningSubagentCountOf）。后者的关键信息是「有几个子智能体」，
+        // 所以这一格直接说子智能体（官方侧栏同款：那条状态行也换成「N 个子智能体运行中」）——
+        // 蓝点本身已经表达了「正在干活」，把两句话叠在一起只会把标题挤成省略号。
+        const subagentCount = Number.isInteger(row.subagentCount) && row.subagentCount > 0 ? row.subagentCount : 0
+        const subagentText = subagentCount > 0 ? t('state.subagents', { count: subagentCount }) : ''
+        const chipStateText = subagentText !== '' ? subagentText : `${stateLabel}${jobCountText}`
+        // 悬停 / 无障碍提示把两件事都写全（可见那一格省略的部分由它补上）；
+        // 没有子智能体时，提示与可见文本仍然是同一句，不会各说各的。
+        const chipHint = `${subagentText !== '' ? `${stateLabel}（${subagentText}）` : chipStateText}：${row.title}${jobLabelText}`
         statusChildren.push(h('button', {
           key: row.id,
           type: 'button',
           className: `dsh-hub__chip dsh-hub__chip--${row.state}`,
-          title: isJobs
-            ? `${stateLabel}${jobCountText}：${row.title}${jobLabelText}`
-            : `${stateLabel}：${row.title}`,
-          'aria-label': isJobs
-            ? `${stateLabel}${jobCountText}：${row.title}${jobLabelText}`
-            : `${stateLabel}：${row.title}`,
+          title: chipHint,
+          'aria-label': chipHint,
           onClick: () => {
             try {
               deps.ackError(row.id, row.errorSeq)
@@ -489,7 +495,7 @@ function createSessionHubRail(React, deps, variant = 'header') {
         },
         h('span', { className: 'dsh-hub__dot', 'aria-hidden': 'true' }),
         h('span', { className: 'dsh-hub__title' }, row.title),
-        h('span', { className: 'dsh-hub__state' }, `${stateLabel}${jobCountText}`)))
+        h('span', { className: 'dsh-hub__state' }, chipStateText)))
       }
       if (hiddenCount > 0) {
         statusChildren.push(h('button', {

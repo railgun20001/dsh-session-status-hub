@@ -39,13 +39,14 @@ What it deliberately does *not* do:
 | **failed** | 🔴 + 报错 | red (highest) |
 | **waiting** — needs your answer / approval | 🟡 + 等待回答 | yellow |
 | **unread** — finished, not yet looked at (incl. finished in background while you were away) | 🟢 + 待查看 | green |
-| **running** | 🔵 + 运行中 | **no dot** |
+| **running** — a turn is running, **or its subagents are still running** (parent turn already ended) | 🔵 + 运行中, `·子智能体×N` while children run | **no dot** |
 | **not started** — composer holds an unsent draft | ⚪ + 未开始 | **no dot** |
 | **background jobs** — turn ended, jobs still running | 🔵 teal dot + 后台任务 ×N | **no dot** |
 
 - Chip order is the colour order; within a state, most recently updated first. The 3 chips shown by default are always the 3 that need you most.
 - **Recent chips** (second group) carry no state dot and never notify — they are just a way back.
 - Archived Sessions never show up in either group.
+- **Running subagents keep the chip alive.** The `subagent` tool returns immediately, so the parent turn ends while the child keeps working; `running` alone would make the Session vanish from the rail even though the sidebar row says "subagent running". The plugin reads the same facts as the sidebar (the parent's `subagentCatalog` plus each child's `running`) and shows a blue "running · subagent×N" chip until the last child settles. Child Sessions themselves are still not listed separately.
 - A "failed" chip clears when you click it or when you are looking at that Session with the window focused; a new failure re-lights it.
 
 ## Notifications
@@ -127,6 +128,7 @@ __DSH_SESSION_HUB__.setConfig({ silenceAllWhenFocused: true })
 - The first notification click may be slow (~6 s on a slow machine, one-time); the worker is pre-warmed and clicks queue.
 - Failed/unread marks do not expire on their own: failures need an explicit ack, unread needs you to open the Session.
 - "Not started" relies on the composer's draft storage; if an upstream change breaks it, that state disappears silently while the other states keep working.
+- "Subagents still running" relies on the upstream `subagentCatalog` projection (registered by `dsh-subagent`, delivered with the session list). If that key or shape changes, the rail silently loses the case where the sidebar says "subagent running" — `inspect().subagentSessions` staying at 0 is the tell.
 - The "failed" state cannot be painted on the official sidebar row dot, so it is surfaced in the row hover card instead (`本轮失败` / `本轮中断`).
 
 ## Security and privacy

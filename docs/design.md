@@ -11,7 +11,7 @@
 | **failed** `error` | `hubTurnOutcome.outcome ∈ error / interrupted`, not yet acknowledged |
 | **waiting** `answer` | `pendingInteraction.kind ∈ approval / plan-review / question` |
 | **unread** `unread` | `completionUnread === true`, or the plugin's own "finished in background" record |
-| **running** `running` | `sessionStatus.running`, or the Session row's `running` |
+| **running** `running` | `sessionStatus.running`, or the Session row's `running`, **or** a still-running child in the parent's `subagentCatalog` projection (see "Running subagents" below) |
 | **not started** `draft` | non-blank `draft.text` in `localStorage["dsh.conversation.<sessionId>"]`; the current main-view Session also reads `uiSession.current.hooks.input.draft` (ui-conversation's live composer draft) |
 | **background jobs** `jobs` | the host-side aggregation still reports `running` / `stopping` jobs owned by that Session (`POST /dsh-session-status-hub/jobs`, polled every 5 s) |
 
@@ -21,8 +21,9 @@
 > the taskbar. When the host half is an older build without the `/jobs` action, the client locks the
 > fallback off and the state disappears silently until DSH is restarted into a matching version.
 
-- Classification order is independent of display order: waiting > failed > running > unread > not
-  started > background jobs. Drafts and background jobs never override any of the four established states.
+- Classification order is independent of display order: waiting > failed > running (including a running
+  subagent) > unread > not started > background jobs. Drafts and background jobs never override any of
+  the four established states.
 - Gray and teal sit last on purpose: "not started" and "background jobs" are only reminders and must
   not take a top-3 slot away from failed / waiting / unread / running Sessions. When higher states fill
   the three default slots, drafts and job chips stay behind the `+N` expander.
@@ -68,6 +69,37 @@ The scan runs on `input`/`compositionend` (200 ms coalescing), on cross-tab `sto
 a 2 s poll while the page is visible; focus/visibility changes trigger one more scan. Sending the
 message or clearing the composer removes the chip. Drafts do not notify, do not light the taskbar, and
 do not auto-expire — the same lifecycle as DSH's own draft.
+
+### Why a Session with running subagents still counts as "running"
+
+The `subagent` tool contract is "start an independently managed child agent and return immediately":
+the parent turn ends normally (`turn/end`, reason `completed`) while the child keeps working in the
+background and later posts a message back to the parent. During that window the parent's
+`sessionStatus.running` is `false` — its turn really is over.
+
+Judging by `sessionStatus.running` alone therefore produces a self-contradicting UI: the stock sidebar
+line says "1 subagent running" while the rail cannot find the Session at all (not running, nothing
+pending, no unread record — none of the six states match). Reference conversation `session-c4a7dfb0`
+is exactly this shape: the parent turn ended at 10:21:52 and the child kept running until 10:23:41.
+
+- **Same facts as the stock sidebar.** The parent Session carries a `subagentCatalog` projection (a
+  direct-child list `{ id, createdAt, mode, label? }`, registered by `dsh-subagent` and delivered with
+  the session-list RPC). `dsh-client-ui-workspace`'s `runningChildCount` combines it with each child's
+  own `running`: `statuses.get(childId)?.running ?? list.byId[childId]?.running`. The plugin mirrors
+  that exactly, `??` included: a status snapshot that explicitly says `false` must not be flipped back
+  by a stale row value.
+- **Classification.** While any child is still running the Session is "running" (blue dot), and the
+  chip carries `·subagent×N`; the hover/aria text is the same string. The taskbar is *not* lit, exactly
+  like a normal running turn.
+- **Priority unchanged.** This only widens the source of "running" from one to two (own turn / running
+  children); it still sits after waiting and failed and before unread (stock order:
+  pending > running > completed).
+- **Settling.** When the last child finishes the Session stops counting as running: an unread record
+  turns the chip green "Unread", otherwise it leaves the rail as before.
+- **Child Sessions themselves stay hidden.** Rows with `origin: 'subagent'` are still filtered unless
+  `includeSubagents` is enabled; what is added is only the fact that the parent is still working.
+- **Bad data** (catalog not an array, entries without a string `id`, missing status table) counts as
+  zero and never throws.
 
 ## Rail internals
 

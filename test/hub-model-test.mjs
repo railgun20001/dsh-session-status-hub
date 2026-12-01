@@ -25,7 +25,9 @@ import {
   normalizeRecentRows,
   projectionOf,
   runningJobEntryOf,
+  runningSubagentCountOf,
   STATE_ORDER,
+  subagentCatalogOf,
 } from '../src/hub-model.js'
 
 /**
@@ -480,4 +482,139 @@ test('任务栏聚合：后台任务与运行中、未开始一样不点灯', ()
   assert.equal(aggregateTaskbarState([{ state: 'jobs' }, { state: 'unread' }]), 'green')
   assert.equal(aggregateTaskbarState([{ state: 'jobs' }, { state: 'answer' }]), 'yellow')
   assert.equal(aggregateTaskbarState([{ state: 'jobs' }, { state: 'error' }]), 'red')
+})
+
+/**
+ * 造一个带子智能体目录的会话列表快照。
+ *
+ * 目录挂在父会话的 `projectionsBySession[parentId].values.subagentCatalog` 上（与
+ * 会话列表 RPC 的实际形状一致，见 dsh-subagent 的 subagentCatalogEntries）：
+ * 每个条目是 `{ id, createdAt, mode, label? }`，**没有** running 字段。
+ * @param {object[]} rows 会话行。
+ * @param {Record<string, object[]>} catalogByParent 父会话 id → 子会话目录。
+ * @param {object} [projections] 每个会话的回合结局投影值。
+ * @returns {object} 列表快照。
+ */
+function listWithCatalog(rows, catalogByParent, projections = {}) {
+  const list = listOf(rows, projections)
+  for (const [parentId, catalog] of Object.entries(catalogByParent)) {
+    const existing = list.projectionsBySession[parentId] ?? { values: {} }
+    list.projectionsBySession[parentId] = {
+      ...existing,
+      values: { ...existing.values, subagentCatalog: catalog },
+    }
+  }
+  return list
+}
+
+test('父回合已结束、子智能体仍在跑：会话照样算「运行中」（否则状态栏里根本找不到它）', () => {
+  // 参考对话 session-c4a7dfb0 的真实形状：父会话 turn/end（completed）先落地，
+  // 子智能体在后台继续跑——父会话自己的 status.running 是 false。
+  const child = { id: 'child-1', createdAt: 1, mode: 'continuable', label: '查 echarts 迁移' }
+  const list = listWithCatalog(
+    [row('parent', { updatedAt: 500 }), row('child-1', { origin: 'subagent', running: true })],
+    { parent: [child] },
+    { parent: outcome(9, 'completed') },
+  )
+  const statuses = new Map([
+    ['parent', { running: false, completionUnread: false }],
+    ['child-1', { running: true }],
+  ])
+
+  const rows = deriveHubRows({ list, statuses })
+  // 只有父会话进状态栏（子会话本身仍按 origin 过滤掉），而且归到「运行中」。
+  assert.deepEqual(rows.map((item) => [item.id, item.state]), [['parent', 'running']])
+  assert.equal(rows[0].subagentCount, 1, 'chip 要能说出「几个子智能体在跑」')
+  // 运行中不点亮任务栏：子智能体在跑同样是常态。
+  assert.equal(aggregateTaskbarState(rows), 'none')
+})
+
+test('子智能体在跑时仍服从优先级：等待回答 / 报错排在运行中之前', () => {
+  const catalog = [{ id: 'child-1', createdAt: 1, mode: 'continuable', label: '干活' }]
+  const list = listWithCatalog(
+    [row('answer'), row('parent')],
+    { answer: catalog, parent: catalog },
+    { answer: outcome(4, 'completed'), parent: outcome(5, 'error') },
+  )
+  const statuses = new Map([
+    ['answer', { pendingInteraction: { kind: 'question' } }],
+    ['child-1', { running: true }],
+  ])
+  const rows = deriveHubRows({ list, statuses })
+  // 两条都没有被「子智能体在跑」抢成「运行中」：等待回答与报错各自优先。
+  // 显示顺序仍是红 > 黄（报错排在等待回答之前），与子智能体无关。
+  assert.deepEqual(rows.map((item) => [item.id, item.state]), [
+    ['parent', 'error'],
+    ['answer', 'answer'],
+  ])
+  // 归到更高分组的 chip 仍然带着子智能体数量（悬停提示还能用上）。
+  assert.equal(rows.find((item) => item.id === 'parent').subagentCount, 1)
+})
+
+test('子智能体跑完后回落：不再算运行中，未读 / 空闲照旧', () => {
+  const catalog = [{ id: 'child-1', createdAt: 1, mode: 'continuable', label: '干活' }]
+  const list = listWithCatalog(
+    [row('parent'), row('child-1', { origin: 'subagent' })],
+    { parent: catalog },
+    { parent: outcome(9, 'completed') },
+  )
+  // 子智能体刚跑完：状态快照明确说 false，列表行上的旧值不该把它翻回 true。
+  const finished = new Map([
+    ['child-1', { running: false }],
+  ])
+  assert.deepEqual(deriveHubRows({ list, statuses: finished }), [])
+  assert.equal(
+    deriveHubRows({ list: listWithCatalog([row('parent'), row('child-1', { origin: 'subagent', running: true })], { parent: catalog }), statuses: finished }).length,
+    0,
+    '状态快照优先于列表行：false 不会被行上的旧 true 覆盖',
+  )
+  // 有未读记账时回到「待查看」（绿）：跑完的东西仍然要求你看一眼。
+  assert.deepEqual(
+    deriveHubRows({ list, statuses: finished, localUnread: { parent: 9 } }).map((item) => [item.id, item.state]),
+    [['parent', 'unread']],
+  )
+})
+
+test('runningSubagentCountOf / subagentCatalogOf 兼容两种投影位置与坏数据', () => {
+  const catalog = [
+    { id: 'c1', createdAt: 1, mode: 'continuable', label: 'a' },
+    { id: 'c2', createdAt: 2, mode: 'one-shot' },
+    null,
+    { id: '' },
+    { mode: 'continuable' },
+  ]
+  const list = listWithCatalog([row('parent')], { parent: catalog })
+  assert.equal(subagentCatalogOf(list, 'parent'), catalog)
+  assert.equal(subagentCatalogOf(list, 'missing'), undefined)
+  // 单行 projectionValues 的 fallback 形状也认。
+  const fallback = { byId: { p2: row('p2', { projectionValues: { subagentCatalog: catalog } }) } }
+  assert.deepEqual(subagentCatalogOf(fallback, 'p2'), catalog)
+
+  const statusOf = (id) => (id === 'c1' ? { running: true } : { running: false })
+  // 坏条目（null / 缺 id / 空 id）跳过，不抛错。
+  assert.equal(runningSubagentCountOf(list, 'parent', statusOf), 1)
+  // 没有状态查询函数时回落到会话列表行的 running。
+  const withRows = listWithCatalog(
+    [row('parent'), row('c2', { origin: 'subagent', running: true })],
+    { parent: [{ id: 'c2', createdAt: 2, mode: 'one-shot' }] },
+  )
+  assert.equal(runningSubagentCountOf(withRows, 'parent'), 1)
+  // 目录缺失 / 不是数组 / 状态表是坏值：一律 0，不抛错。
+  assert.equal(runningSubagentCountOf(listOf([row('parent')]), 'parent'), 0)
+  assert.equal(runningSubagentCountOf({ byId: { p: row('p', { projectionValues: { subagentCatalog: 'bad' } }) } }, 'p'), 0)
+  assert.equal(runningSubagentCountOf(list, 'parent', () => undefined), 0)
+  assert.equal(runningSubagentCountOf(null, 'parent'), 0)
+})
+
+test('子智能体数量随 includeSubagents 一起走：显式打开时子会话自己也进状态栏', () => {
+  const catalog = [{ id: 'child-1', createdAt: 1, mode: 'continuable', label: '干活' }]
+  const list = listWithCatalog(
+    [row('parent'), row('child-1', { origin: 'subagent' })],
+    { parent: catalog },
+  )
+  const statuses = new Map([['child-1', { running: true }]])
+  const rows = deriveHubRows({ list, statuses, includeSubagents: true })
+  // 父会话因为「子智能体在跑」进状态栏，子会话因为显式打开 includeSubagents 才进来。
+  assert.deepEqual(rows.map((item) => item.id).sort(), ['child-1', 'parent'])
+  assert.deepEqual(rows.map((item) => item.state), ['running', 'running'])
 })

@@ -1062,6 +1062,15 @@ function apply(ctx) {
        */
       jobSessions: lastRows.filter((row) => row.state === 'jobs').length,
       jobsRoute: host.jobsRouteState(),
+      /**
+       * 状态栏里「有子智能体正在跑」的会话数。
+       *
+       * 这类会话的父回合通常已经结束（`turn/end` 完成），靠自己那份 `status.running`
+       * 看不出来——多亏父会话上的 `subagentCatalog` 投影才没从状态栏消失（见 hub-model
+       * 的 runningSubagentCountOf）。数字一直是 0 而侧栏明明写着「子智能体运行中」时，
+       * 说明上游的 catalog 投影换了形状。
+       */
+      subagentSessions: lastRows.filter((row) => Number.isInteger(row.subagentCount) && row.subagentCount > 0).length,
       /** 已归档会话数（读不到归档集合时为 null：此时状态栏不做归档过滤）。 */
       archivedSessions: readArchivedSessionIds()?.length ?? null,
       /** 窗口此刻是否在前台（与通知静默、待查看记账同源）。 */

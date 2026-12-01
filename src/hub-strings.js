@@ -16,6 +16,7 @@
  *   - `group.expand` / `group.collapse`：组标题开关的悬停提示与无障碍名称（`{label}` 是组名）
  *   - `blank.title`：空白「新会话」占位行在状态栏里的标题
  *   - `state.<state>`：状态短标签，`<state>` 必须与 hub-model 的 STATE_ORDER 键一致
+ *   - `state.subagents`：「运行中」chip 在「父回合已结束、子智能体还在跑」时的状态位文案（替换「运行中」）
  *   - `row.<kind>`：会话行悬停卡片里的失败提示，`<kind>` 与 failureKindOf 的返回值一致
  *
  * @module dsh-session-status-hub/hub-strings
@@ -56,6 +57,7 @@ export const HUB_STRINGS = Object.freeze({
     'state.draft': '未开始',
     'state.error': '报错',
     'state.running': '运行中',
+    'state.subagents': '子智能体×{count}',
     'state.unread': '待查看',
     'state.jobs': '后台任务',
     'row.failed': '本轮失败',
@@ -88,6 +90,7 @@ export const HUB_STRINGS = Object.freeze({
     'state.draft': 'Not started',
     'state.error': 'Failed',
     'state.running': 'Running',
+    'state.subagents': 'subagents ×{count}',
     'state.unread': 'Unread',
     'state.jobs': 'Jobs',
     'row.failed': 'Last turn failed',
