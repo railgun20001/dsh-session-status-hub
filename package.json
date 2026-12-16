@@ -65,6 +65,7 @@
       "inject": [
         "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status",
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     },
@@ -72,6 +73,6 @@
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0-rc.2"
+    "dsh": ">=0.2.2-rc.2"
   }
 }

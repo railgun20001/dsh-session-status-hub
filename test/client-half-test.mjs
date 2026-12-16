@@ -334,11 +334,18 @@ test('bundle 声明了正确的注册 id 与服务依赖', async () => {
   const harness = await createHarness()
   try {
     assert.equal(harness.state.registration.id, JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8')).name)
-    assert.deepEqual(harness.exports.inject, ['sessions', 'uiSession'])
+    // DSH 0.2.2-rc.2 起 sessionStatus 是独立的 uiSession.sessionStatus 服务；
+    // 不声明它，Cordis 会拒绝属性读取，整个观察循环静默失效（通知 / 任务栏一起停）。
+    assert.deepEqual(harness.exports.inject, ['sessions', 'uiSession', 'uiSession.sessionStatus'])
   } finally {
     harness.dispose()
     harness.restore()
   }
+})
+
+test('客户端清单声明了 useSessionStatus 所在的 session-status 包', () => {
+  const pkg = JSON.parse(readFileSync(join(HERE, '..', 'package.json'), 'utf8'))
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-session-status'))
 })
 
 test('客户端半内联的版本与 package.json 一致（版本漂移护栏）', async () => {

@@ -63,7 +63,7 @@ No notifications for "thinking… / running a tool…" streaming activity — th
 
 ## Requirements
 
-- DeepSeek Harness with the `sessionProjections`, `sessions` and `uiSession` services (`engines.dsh: >=0.2.0-rc.2`).
+- DeepSeek Harness with the `sessionProjections`, `sessions`, `uiSession` and `uiSession.sessionStatus` services (`engines.dsh: >=0.2.2-rc.2`; `dsh-client-ui-session-status` must be mounted in the Web composition).
 - Node.js ≥ 20 for the host half (DSH ships its own; nothing to install — the plugin has **zero npm dependencies**).
 - Windows 10/11 for window raising and the taskbar dot. The rail, notifications and navigation also work in the web UI.
 

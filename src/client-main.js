@@ -36,8 +36,17 @@
  * @module dsh-session-status-hub/client
  */
 
-/** 硬依赖：会话列表与统一会话状态。两者都是 web 组合的常驻服务。 */
-const inject = ['sessions', 'uiSession']
+/**
+ * 硬依赖：会话列表与统一会话状态。
+ *
+ * `uiSession.sessionStatus` 必须单独声明：DSH 0.2.2-rc.2 起，`sessionStatus` 从
+ * `uiSession` 服务的普通成员拆成了独立的 `uiSession.sessionStatus` 服务，Cordis 对
+ * 未声明的嵌套服务属性读取会直接抛 `cannot get property "uiSession.sessionStatus"
+ * without inject`。只注入 `uiSession` 时，每次观察都会在读取状态快照那一行抛错并被
+ * `tick()` 的 catch 吞掉——状态栏组件仍能靠 slot 注入的 `useSessionStatus` 正常渲染，
+ * 但通知、任务栏状态点与水位推进全部静默停摆。
+ */
+const inject = ['sessions', 'uiSession', 'uiSession.sessionStatus']
 
 /** 状态变化的合并窗口（毫秒）：把一串推送折叠成一次观察。 */
 const TICK_COALESCE_MS = 30
