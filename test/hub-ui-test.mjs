@@ -27,6 +27,7 @@ import {
   STATE_LABELS,
 } from '../src/hub-model.js'
 import { wheelScrollDelta } from '../src/hub-scroll.js'
+import { computeTitlebarPlacement, measureTitlebarChrome } from '../src/hub-chrome.js'
 import { HUB_STRINGS } from '../src/hub-strings.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -151,7 +152,7 @@ function loadFactory() {
   // eslint-disable-next-line no-new-func
   return new Function(
     'deriveHubRows', 'deriveRecentRows', 'wheelScrollDelta', 'STATE_LABELS', 'HUB_STRINGS',
-    'DEFAULT_RECENT_ROWS', 'normalizeRecentRows',
+    'DEFAULT_RECENT_ROWS', 'normalizeRecentRows', 'computeTitlebarPlacement', 'measureTitlebarChrome',
     `${SOURCE}\nreturn createSessionHubRail`,
   )(
     deriveHubRows,
@@ -161,6 +162,8 @@ function loadFactory() {
     HUB_STRINGS,
     DEFAULT_RECENT_ROWS,
     normalizeRecentRows,
+    computeTitlebarPlacement,
+    measureTitlebarChrome,
   )
 }
 
@@ -205,7 +208,7 @@ function loadSlotsFactory(ReactStub) {
   // eslint-disable-next-line no-new-func
   return new Function(
     'require', 'deriveHubRows', 'deriveRecentRows', 'wheelScrollDelta', 'STATE_LABELS', 'HUB_STRINGS',
-    'DEFAULT_RECENT_ROWS', 'normalizeRecentRows',
+    'DEFAULT_RECENT_ROWS', 'normalizeRecentRows', 'computeTitlebarPlacement', 'measureTitlebarChrome',
     `${SOURCE}\n${slotsSource}\nreturn { registerHubSlots, createSessionHubRail }`,
   )(
     () => ReactStub,
@@ -216,6 +219,8 @@ function loadSlotsFactory(ReactStub) {
     HUB_STRINGS,
     DEFAULT_RECENT_ROWS,
     normalizeRecentRows,
+    computeTitlebarPlacement,
+    measureTitlebarChrome,
   )
 }
 
@@ -595,7 +600,10 @@ test('chrome 变体带 fixed 顶栏类与菜单偏移 CSS', () => {
   assert.match(tree.props.className, /dsh-hub--chrome/)
   const style = tree.children[0]
   assert.match(style.children[0], /position:fixed/)
+  // 写死的菜单偏移只作为兜底；正常运行时由 hub-chrome 测量的两个自定义属性覆盖。
   assert.match(style.children[0], /--dsh-windows-menu-start/)
+  assert.match(style.children[0], /var\(--dsh-hub-chrome-left,calc\(var\(--dsh-windows-menu-start,48px\) \+ 108px\)\)/)
+  assert.match(style.children[0], /var\(--dsh-hub-chrome-max-width,calc\(100vw - 460px\)\)/)
 })
 
 test('「状态会话」组之后追加「最近会话」组：最多 10 个、不与状态组重复', () => {

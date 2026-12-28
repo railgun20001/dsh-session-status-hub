@@ -109,6 +109,17 @@ is exactly this shape: the parent turn ended at 10:21:52 and the child kept runn
 - **The rail has two layers**: an outer, **non-scrolling** fixed strip that holds the `‹` / `›`
   navigation buttons pinned at the left, and an inner `overflow-x: auto` chip scroller (both groups
   live there). Scrolling the chips all the way right never scrolls the navigation away.
+- **The Windows titlebar seat is measured, not hard-coded** (`src/hub-chrome.js`): the rail reads the
+  native menubar's real right edge (`[role="menubar"]` inside the `[data-windows-menu]` shadow root)
+  plus the rects of other plugins' titlebar buttons mounted in `shell.overlay` or portalled to
+  `body`. Only visible elements fully inside the titlebar strip count; full-screen masks and
+  dialogs are ignored. Obstacles are padded by 8px on both sides, and the rail takes the leftmost
+  free gap between the menu and a 150px window-controls reserve that fits its natural width, or the
+  widest gap (scrolling internally) when none fits. The result is written to the rail's own
+  `--dsh-hub-chrome-left` / `--dsh-hub-chrome-max-width`; the old fixed offset is only the CSS
+  fallback when no native menubar is found. Window `resize`, a `ResizeObserver` on the menubar and
+  a `MutationObserver` limited to titlebar-relevant DOM changes (ignoring the rail itself and
+  high-frequency main-area updates) trigger re-measurement.
 - **The chips scroll with the wheel**: the inner scroller has its scrollbar hidden, and a mouse only
   has a vertical wheel — browsers do not convert that themselves. The outer fixed strip therefore
   carries a non-passive `wheel` listener (so the wheel works even over the nav buttons), and

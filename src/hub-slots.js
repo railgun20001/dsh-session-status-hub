@@ -6,7 +6,7 @@
  * | 插槽 | 变体 | 位置 | 何时可见 |
  * |---|---|---|---|
  * | `conversation.header.leading` | `header` | 会话标题之前、工作区内容之上 | 非 Windows 顶栏环境 |
- * | `shell.overlay` | `chrome` | 软件顶端标题栏、「应用 / 编辑」菜单之后 | 桌面端（`data-windows-titlebar`） |
+ * | `shell.overlay` | `chrome` | 软件顶端标题栏，原生菜单与顶栏其他插件按钮之后（运行时只读测量自动让位） | 桌面端（`data-windows-titlebar`） |
  * | `sidebar.session.row.hover` | — | 会话行悬停卡片内容位 | 该行最后一轮失败/中断且未确认 |
  * | `plugins.bundle.config` | — | 插件管理 → 本插件详情页的设置区块 | 打开本插件的详情页时 |
  *

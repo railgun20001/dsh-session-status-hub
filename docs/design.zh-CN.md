@@ -125,7 +125,8 @@ DSH 的后台任务（`run_in_background` 的 shell 命令等）注册在**宿�
 
 ## 2. 界面实现细节
 
-- 状态栏注册在官方 `shell.overlay` 浮动层（官方声明它是单占位、`replaceRisk: none`，插件无需替换任何既有 UI），固定在软件顶端标题栏，随顶栏高度（40px）垂直居中；菜单被侧栏收起改变位置时，用 `--dsh-windows-menu-start` 自动跟随。该层本身点击穿透，状态栏条目自己恢复 `pointer-events` 并标记 `-webkit-app-region: no-drag`，所以 chip 可点、标题栏其余空白仍可拖动窗口。
+- 状态栏注册在官方 `shell.overlay` 浮动层（官方声明它是单占位、`replaceRisk: none`，插件无需替换任何既有 UI），固定在软件顶端标题栏，随顶栏高度（40px）垂直居中。该层本身点击穿透，状态栏条目自己恢复 `pointer-events` 并标记 `-webkit-app-region: no-drag`，所以 chip 可点、标题栏其余空白仍可拖动窗口。
+- **Windows 顶栏自适应占位**（`src/hub-chrome.js`）：不再写死「菜单起点 + 108px」。运行时只读测量原生菜单栏（`[data-windows-menu]` 的 shadow root 里 `[role="menubar"]`）的真实右边缘，以及 `shell.overlay` / portal 到 `body` 的顶栏按钮区间（只认完全落在顶栏条带内的可见元素，整屏遮罩与对话框不算）；障碍区间向两侧各扩 8px 后在「菜单右侧 → 视口右侧预留 150px 给窗口控件」之间找空档，优先选最左且放得下状态栏自然宽度的空档，都放不下时选最宽的空档交给内层滚动区横滚。结果写入状态栏自身的 `--dsh-hub-chrome-left` / `--dsh-hub-chrome-max-width`，CSS 里的旧偏移只作量不到菜单栏时的兜底。窗口 `resize`、原生菜单栏尺寸变化（`ResizeObserver`）和顶栏相关 DOM 变化（`MutationObserver`，忽略状态栏自身与主区域高频改动）都会触发重测；侧栏折叠改变菜单位置时由 `data-sidebar-collapsed` 属性变化触发。
 - Web / 非 Windows 顶栏环境回落到官方 `conversation.header.leading`（同为单占位插槽），位于会话标题之前、工作区内容之上。
 - **状态栏分两层**：外层是不滚动的固定带，`‹` `›` 导航按钮常驻左端；内层才是 `overflow-x:auto` 的 chip 滚动区（两组标题与条目都在里面）。
 - **滚轮横滚的机制**：内层滚动区滚动条隐藏，鼠标只有纵向滚轮、浏览器不会自动折算，所以外层固定带上挂了非被动的 `wheel` 监听（鼠标停在导航按钮上滚轮也管用），用 `hub-scroll` 的 `wheelScrollDelta` 读内层滚动区的宽度 / `scrollLeft`，把纵向滚轮换成内层的 `scrollLeft` 增量。没溢出、横向意图（触控板左右滑 / Shift+滚轮）、已经滚到头尾时**不吃事件**，交回宿主页面 / 祖先滚动容器。

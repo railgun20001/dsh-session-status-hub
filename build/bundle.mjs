@@ -52,6 +52,7 @@ const SOURCES = Object.freeze([
   { file: 'hub-stores.js', label: '配置 / 水位 / 确认表 / 后台完成记账' },
   { file: 'hub-notify.js', label: '通知落地（短 tag / 跨标签页去重 / 落地日志）' },
   { file: 'hub-host.js', label: '宿主半路由（前置窗口 / 任务栏状态 / 在线探活）' },
+  { file: 'hub-chrome.js', label: 'Windows 顶栏自适应占位（只读测量 + 区间计算）' },
   { file: 'hub-ui.js', label: 'React 状态栏与行悬停提示组件' },
   { file: 'hub-slots.js', label: '插槽注册' },
   { file: 'client-main.js', label: '接线：服务 → 模型 → 通知 / 状态栏 / 任务栏' },

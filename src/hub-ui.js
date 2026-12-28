@@ -109,7 +109,7 @@ const RECENT_VISIBLE_ROWS = 3
  *   settings?: { subscribe: (listener: () => void) => () => void, getSnapshot: () => object },
  * }} deps 由 client-main 注入的动作、确认表、「后台完成」记账、草稿表、后台任务表、
  * 会话导航历史与状态栏显示设置（后五者可选）。
- * @param {'header'|'chrome'} [variant] 渲染位置：会话标题前，或 Windows 顶栏菜单之后。
+ * @param {'header'|'chrome'} [variant] 渲染位置：会话标题前，或 Windows 顶栏（运行时自动避开原生菜单与其他顶栏按钮）。
  * @returns {Function} React 函数组件。
  */
 function createSessionHubRail(React, deps, variant = 'header') {
@@ -217,8 +217,11 @@ function createSessionHubRail(React, deps, variant = 'header') {
     // 两组之间一条竖直分隔线：两串 chip 直接相连时，读不出哪几条是需要处理的、哪几条是最近去过。
     '.dsh-hub__group--recent{border-left:1px solid var(--dsw-alias-border-l1);padding-left:8px}',
     // Windows 顶栏变体：fixed 在「应用 / 编辑」菜单之后，高度跟随原生顶栏（40px）。
-    // --dsh-windows-menu-start 由侧栏发布（展开 48px / 收起 84px）；菜单本体约 100px。
-    '.dsh-hub--chrome{position:fixed;top:0;left:calc(var(--dsh-windows-menu-start,48px) + 108px);height:var(--dsh-windows-titlebar-height,40px);max-width:calc(100vw - 460px);padding:0 8px 0 0;gap:4px;z-index:1090;pointer-events:auto;-webkit-app-region:no-drag}',
+    // 左偏移与最大宽度优先用组件运行时测出的 --dsh-hub-chrome-left / --dsh-hub-chrome-max-width：
+    // 宿主多一个「帮助」菜单或别的插件往顶栏加按钮时，状态栏会自动让到空档里，不再压住对方。
+    // 这两个变量量不到时的兜底才是旧的写死偏移（--dsh-windows-menu-start 由侧栏发布：
+    // 展开 48px / 收起 84px；菜单本体约 100px）。
+    '.dsh-hub--chrome{position:fixed;top:0;left:var(--dsh-hub-chrome-left,calc(var(--dsh-windows-menu-start,48px) + 108px));height:var(--dsh-windows-titlebar-height,40px);max-width:var(--dsh-hub-chrome-max-width,calc(100vw - 460px));padding:0 8px 0 0;gap:4px;z-index:1090;pointer-events:auto;-webkit-app-region:no-drag}',
     '.dsh-hub--chrome .dsh-hub__chip,.dsh-hub--chrome .dsh-hub__idle,.dsh-hub--chrome .dsh-hub__more{height:24px;padding:0 8px;font-size:11px;background:var(--dsw-specific-sidebar-fill)}',
     '.dsh-hub--chrome .dsh-hub__chip{max-width:180px}',
     // 顶栏变体里控件整体矮 2px，导航按钮跟着收，保证与 chip 中线对齐。
@@ -338,6 +341,118 @@ function createSessionHubRail(React, deps, variant = 'header') {
         }
       }
     }, [railRef, scrollerRef])
+
+    // Windows 顶栏变体的自适应占位：只读测量原生菜单栏与顶栏里其他插件的按钮，
+    // 把可用位置 / 最大宽度写回自身 CSS 变量，避免写死偏移被多出来的按钮压住。
+    //
+    // 监听三类变化：
+    //   - 窗口尺寸（resize）；
+    //   - 原生菜单栏尺寸（ResizeObserver，例如切换语言后菜单变宽）；
+    //   - DOM 变化（MutationObserver）：只关心 body / html 直属、shell.overlay 内部、
+    //     以及侧栏折叠标记（data-sidebar-collapsed，会改变 --dsh-windows-menu-start）。
+    //     聊天流式输出等主区域里的高频改动不触发重测。
+    // 测量通过 requestAnimationFrame 合并到每帧最多一次；量不到原生菜单栏时不写变量，
+    // 让 CSS 里的旧偏移继续兜底（非桌面端、宿主改版、单元测试环境都走这条路）。
+    React.useEffect(() => {
+      if (variant !== 'chrome') return undefined
+      if (typeof document === 'undefined' || typeof window === 'undefined') return undefined
+      const rail = railRef?.current
+      if (rail === null || rail === undefined || typeof rail.getBoundingClientRect !== 'function') return undefined
+      if (typeof measureTitlebarChrome !== 'function') return undefined
+
+      let frame = null
+      let disposed = false
+      const cancel = () => {
+        if (frame === null) return
+        if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(frame)
+        else window.clearTimeout(frame)
+        frame = null
+      }
+      const apply = () => {
+        frame = null
+        if (disposed) return
+        let placement = null
+        try {
+          placement = measureTitlebarChrome(document, rail)
+        } catch {
+          placement = null
+        }
+        if (placement === null) {
+          rail.style?.removeProperty?.('--dsh-hub-chrome-left')
+          rail.style?.removeProperty?.('--dsh-hub-chrome-max-width')
+          return
+        }
+        rail.style?.setProperty?.('--dsh-hub-chrome-left', `${placement.left}px`)
+        rail.style?.setProperty?.('--dsh-hub-chrome-max-width', `${placement.maxWidth}px`)
+      }
+      const schedule = () => {
+        if (disposed || frame !== null) return
+        if (typeof window.requestAnimationFrame === 'function') frame = window.requestAnimationFrame(apply)
+        else frame = window.setTimeout(apply, 16)
+      }
+
+      // 原生菜单栏宽度变化（语言切换、宿主加菜单项）时重测。
+      const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+      const observedMenus = new Set()
+      const observeMenu = () => {
+        if (resizeObserver === null) return
+        const host = typeof document.querySelector === 'function' ? document.querySelector('[data-windows-menu]') : null
+        if (host === null || host === undefined) return
+        const menubar = host.shadowRoot?.querySelector?.('[role="menubar"]') ?? host
+        if (!observedMenus.has(menubar)) {
+          observedMenus.add(menubar)
+          resizeObserver.observe(menubar)
+        }
+      }
+
+      // DOM 变化：只对与顶栏相关的变化安排重测，避免主区域高频渲染拖着重排。
+      const overlay = typeof document.querySelector === 'function' ? document.querySelector('[data-shell-overlay]') : null
+      const rootNode = typeof document.getElementById === 'function' ? document.getElementById('root') : null
+      const relevant = (record) => {
+        const target = record?.target
+        if (target === document.body || target === document.documentElement) return true
+        if (target === null || target === undefined) return false
+        if (rail === target || (typeof rail.contains === 'function' && rail.contains(target))) return false
+        if (overlay !== null && overlay !== undefined && overlay.contains(target)) return true
+        if (record?.type === 'attributes' && record.attributeName === 'data-sidebar-collapsed') return true
+        if (rootNode !== null && rootNode !== undefined && rootNode.contains(target)) return false
+        return true
+      }
+      const mutationObserver = typeof MutationObserver === 'function'
+        ? new MutationObserver((records) => {
+          for (const record of records) {
+            if (relevant(record)) {
+              observeMenu()
+              schedule()
+              return
+            }
+          }
+        })
+        : null
+      if (mutationObserver !== null) {
+        mutationObserver.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'class', 'hidden', 'data-sidebar-collapsed', 'data-windows-titlebar', 'lang'],
+        })
+        if (document.documentElement !== null && document.documentElement !== undefined) {
+          mutationObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-windows-titlebar'] })
+        }
+      }
+
+      window.addEventListener('resize', schedule)
+      observeMenu()
+      schedule()
+      return () => {
+        disposed = true
+        cancel()
+        window.removeEventListener('resize', schedule)
+        mutationObserver?.disconnect?.()
+        resizeObserver?.disconnect?.()
+        observedMenus.clear()
+      }
+    }, [railRef, scrollerRef, variant])
 
     /**
      * 造一个组标题按钮：点击整组收起 / 展开，chevron 图标随之转向。
